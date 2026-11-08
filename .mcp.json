@@ -13,7 +13,7 @@
       }
     },
     "pwsh_exec": {
-      "command": "./mcp/pwsh_exec/deps/python/cpython-3.13.6-windows-x86_64-none/python.exe",
+      "command": "./mcp/pwsh_exec/deps/python/cpython-3.14.8-windows-x86_64-none/python.exe",
       "args": [
         "-B",
         "./mcp/pwsh_exec/server.py"

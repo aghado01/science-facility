@@ -17,10 +17,10 @@ Full catalog condensation from articles/refactor-guru/Refactoring/. Prune as nee
 - **Treat:** Extract Class (cohesive field+method subset); Extract Subclass (variant/rare behavior); Extract Interface (client contract); GUI/domain split → Duplicate Observed Data when needed
 - **Ignore:** intentional facade/aggregator; pure DTO/generated container
 
-### Primitive Obsession
-- **Signals:** primitives for domain concepts (money, range, phone, coordinates, status); constants encoding types/roles; stringly-typed array indices or field names
-- **Treat:** Replace Data Value with Object; Introduce Parameter Object / Preserve Whole Object; Replace Type Code with Class / Subclasses / State-Strategy; Replace Array with Object
-- **Ignore:** truly primitive values with no behavior, invariants, or domain meaning
+### Primitive Obsession (including Dict / Map Obsession)
+- **Signals:** primitives for domain concepts (money, range, phone, coordinates, status); constants encoding types/roles; stringly-typed array indices or field names; untyped or loose mapping/dictionary structures (`dict[str, Any]`, associative arrays) encoding domain schemas or records
+- **Treat:** Replace Data Value with Object; Introduce Parameter Object / Preserve Whole Object; Replace Type Code with Class / Subclasses / State-Strategy; Replace Array or Dict with Object (Dataclass / Struct / Record)
+- **Ignore:** truly primitive values with no behavior, invariants, or domain meaning; pure arbitrary key-value stores at peripheral boundaries
 
 ### Long Parameter List
 - **Signals:** >3–4 parameters; parameters often derived from the same object or travel together
@@ -87,7 +87,7 @@ Full catalog condensation from articles/refactor-guru/Refactoring/. Prune as nee
 ### Duplicate Code
 - **Signals:** identical or near-identical fragments in multiple places
 - **Treat:** same class → Extract Method; same-level subclasses → Extract Method + Pull Up Field / Pull Up Constructor Body / Form Template Method; different algorithms same result → Substitute Algorithm; unrelated classes → Extract Superclass or Extract Class + share; identical conditional results → Consolidate Conditional Expression + Extract Method; identical code in all branches → Consolidate Duplicate Conditional Fragments
-- **Ignore:** accidental similarity expected to diverge; rare cases where merging reduces clarity
+- **Ignore:** accidental similarity expected to diverge; cases where merging reduces understandability or requires clever indirection (Understandability > DRY)
 
 ### Data Class
 - **Signals:** class holds only fields + getters/setters; no real behavior; clients operate on its data
@@ -95,8 +95,8 @@ Full catalog condensation from articles/refactor-guru/Refactoring/. Prune as nee
 - **Ignore:** intentional DTOs at system boundaries (serialization, API payloads) — still prefer immutability where possible
 
 ### Dead Code
-- **Signals:** unused variable, parameter, field, method, class, or unreachable branch
-- **Treat:** delete; unneeded class → Inline Class / Collapse Hierarchy; unused params → Remove Parameter
+- **Signals:** unused variable, parameter, field, method, class, or unreachable branch; dead parameters preserved solely to raise "unsupported" or "deprecated" exceptions when passed
+- **Treat:** delete orphans created by your changes; unneeded class → Inline Class / Collapse Hierarchy; unused or exception-trapping params → Remove Parameter. Unrelated pre-existing dead code outside your target → flag in Audit Mode, do not delete without explicit scope
 - **Note:** confirm with search + tests; public API → deprecate first
 
 ### Lazy Class
@@ -105,9 +105,9 @@ Full catalog condensation from articles/refactor-guru/Refactoring/. Prune as nee
 - **Ignore:** intentional placeholder for near-term planned work (balance clarity vs simplicity)
 
 ### Speculative Generality
-- **Signals:** unused abstract class/interface, dead parameter, unused hook, single-concrete hierarchy, “just in case” extension points
-- **Treat:** Collapse Hierarchy; Inline Class / Inline Method; Remove Parameter; delete unused fields
-- **Ignore:** framework extension points required by consumers; test-only hooks needed by the suite
+- **Signals:** unanchored abstract class/interface, dead parameter (e.g. preserved flags that throw if set), unused hook, single-concrete hierarchy, ad-hoc “just in case” extension points invented during generation
+- **Treat:** Collapse Hierarchy; Inline Class / Inline Method; Remove Parameter; delete unused unanchored fields
+- **Ignore:** framework extension points required by consumers; test-only hooks needed by the suite; anchored architectural seams, protocol boundaries, and staged extension points documented in design briefs or phase roadmaps
 
 ---
 
@@ -119,8 +119,8 @@ Full catalog condensation from articles/refactor-guru/Refactoring/. Prune as nee
 - **Ignore:** intentional Strategy/Visitor/policy separation of behavior from data
 
 ### Inappropriate Intimacy
-- **Signals:** class reaches into another’s internals (fields, non-public methods); mutual over-dependence
-- **Treat:** Move Method / Move Field; Extract Class + Hide Delegate; mutual dependency → Change Bidirectional Association to Unidirectional; subclass/superclass intimacy → consider Replace Delegation with Inheritance (or the reverse)
+- **Signals:** class reaches into another’s internals (fields, non-public methods, cross-module `_` prefix calls); mutual over-dependence
+- **Treat:** Move Method / Move Field; Extract Class + Hide Delegate; promote private helper to public interface if genuinely shared; mutual dependency → Change Bidirectional Association to Unidirectional; subclass/superclass intimacy → consider Replace Delegation with Inheritance (or the reverse)
 - **Ignore:** rare tightly-coupled pairs that are conceptually one unit and will not be reused independently
 
 ### Incomplete Library Class
@@ -137,3 +137,10 @@ Full catalog condensation from articles/refactor-guru/Refactoring/. Prune as nee
 - **Signals:** class mostly delegates; little or no unique behavior
 - **Treat:** Remove Middle Man (have clients call the delegate directly)
 - **Ignore:** intentional Proxy, Decorator, or dependency firewall; deliberate decoupling layer
+
+### Escaped Seam (Facehugger / Accidental Architecture)
+- **Signals:** adapter, connector, bridge, shim, or pre-pass exceeding 100 lines of production code; connector makes domain decisions, maintains state/registers, sequences orchestration, or builds the internals of the component on the other side; silent fallbacks or dual paths (`try: new() except: old()`) lacking an explicit deletion trigger or sunset date; a temporary connection that has quietly become permanent
+- **Litmus Test:** *"Does this code merely connect two components, or has it started making decisions and coordinating their internals?"*
+- **Treat:** Re-cut Seam (strip domain decisions out of the connector and push them to the true component owners); Hard Cut (eliminate silent fallback paths); Extract Class (if the seam genuinely needs to be an independent component, declare it as such with its own boundary and gates)
+- **Ignore:** healthy, narrow translation seams (5–50 lines) that only translate/delegate, have one input and one output, make zero domain decisions, and are anchored to an explicit staged task or deletion condition
+

@@ -173,14 +173,19 @@ Remove-Item Env:VIRTUAL_ENV -ErrorAction SilentlyContinue
 
 Push-Location -LiteralPath $projectRoot
 try {
-    Invoke-Checked -Executable $uvExecutable -Arguments @(
-        'python', 'install', $pythonVersion, '--managed-python', '--no-bin', '--no-registry'
-    )
-
     $pythonCandidates = @(
         Get-ChildItem -LiteralPath $pythonRoot -Recurse -File -Filter 'python.exe' |
-            Where-Object { $_.Directory.Name -like 'cpython-*' }
+            Where-Object { $_.Directory.Name -like "cpython-$pythonVersion*" }
     )
+    if ($pythonCandidates.Count -lt 1) {
+        Invoke-Checked -Executable $uvExecutable -Arguments @(
+            'python', 'install', $pythonVersion, '--managed-python', '--no-bin', '--no-registry'
+        )
+        $pythonCandidates = @(
+            Get-ChildItem -LiteralPath $pythonRoot -Recurse -File -Filter 'python.exe' |
+                Where-Object { $_.Directory.Name -like "cpython-$pythonVersion*" }
+        )
+    }
     if ($pythonCandidates.Count -lt 1) {
         throw "Owned Python interpreter was not installed under $pythonRoot"
     }

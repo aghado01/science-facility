@@ -157,6 +157,15 @@ Full catalog condensation. Prune as needed.
   4. Replace uses of the original with the extension.
 - **Caution:** library updates may break the extension
 
+### Re-cut Seam
+- **When:** an adapter, bridge, shim, or connector has grown past 100 LOC, absorbed domain logic, or begun orchestrating internals (Escaped Seam / Facehugger)
+- **Steps:**
+  1. Identify domain decisions, state tracking, and business logic inside the connector.
+  2. Apply Move Method to push those responsibilities to the proper component owner on either side.
+  3. Reduce the seam back to pure translation and delegation (one input, one output).
+  4. If a fallback path exists, apply a hard cut (remove fallback) or attach an explicit deletion condition.
+- **Caution:** ensure target components own the moved behaviors without introducing circular dependencies
+
 ---
 
 ## Organizing Data
@@ -181,9 +190,9 @@ Full catalog condensation. Prune as needed.
 - **Steps:** create class for the value; replace the field/param with the object; move related logic onto it
 - **Caution:** none
 
-### Replace Array with Object
-- **When:** array elements have different meanings (Primitive Obsession / Data Clumps)
-- **Steps:** create class with named fields; replace the array; update access
+### Replace Array or Dict with Object
+- **When:** array elements or loose dictionary keys have fixed domain meanings (Primitive Obsession / Dict Obsession / Data Clumps)
+- **Steps:** create class (e.g. dataclass, struct, or record) with named typed fields; replace the array/dict creation and key-indexing; update access sites
 - **Caution:** none
 
 ### Replace Magic Number with Symbolic Constant
@@ -292,8 +301,8 @@ Full catalog condensation. Prune as needed.
 - **Caution:** public API may need deprecation path
 
 ### Add Parameter / Remove Parameter
-- **When:** method needs more (or less) data
-- **Steps:** update signature and all call sites; for remove, ensure the parameter is truly unused
+- **When:** method needs more (or less) data; parameter is unused or maintained solely to throw deprecated/unsupported errors
+- **Steps:** update signature and all call sites; for remove, ensure the parameter is truly unused (or delete dead deprecation traps in active pre-release development)
 - **Caution:** none
 
 ### Separate Query from Modifier

@@ -6,7 +6,7 @@ Quick crosswalk. Primary techniques listed first. See smells.md and techniques.m
 |-------|--------------------|
 | Long Method | Extract Method; Replace Temp with Query; Introduce Parameter Object; Preserve Whole Object; Replace Method with Method Object; Decompose Conditional |
 | Large Class | Extract Class; Extract Subclass; Extract Interface; Duplicate Observed Data |
-| Primitive Obsession | Replace Data Value with Object; Introduce Parameter Object; Preserve Whole Object; Replace Type Code with Class / Subclasses / State-Strategy; Replace Array with Object |
+| Primitive Obsession | Replace Data Value with Object; Introduce Parameter Object; Preserve Whole Object; Replace Type Code with Class / Subclasses / State-Strategy; Replace Array or Dict with Object |
 | Long Parameter List | Replace Parameter with Method Call; Preserve Whole Object; Introduce Parameter Object |
 | Data Clumps | Extract Class; Introduce Parameter Object; Preserve Whole Object |
 | Switch Statements | Replace Conditional with Polymorphism; Replace Type Code with Subclasses / State-Strategy; Replace Parameter with Explicit Methods; Introduce Null Object; Decompose Conditional |
@@ -23,9 +23,10 @@ Quick crosswalk. Primary techniques listed first. See smells.md and techniques.m
 | Lazy Class | Inline Class; Collapse Hierarchy |
 | Speculative Generality | Collapse Hierarchy; Inline Class; Inline Method; Remove Parameter |
 | Feature Envy | Move Method; Extract Method then Move |
-| Inappropriate Intimacy | Move Method; Move Field; Extract Class; Hide Delegate; Change Bidirectional Association to Unidirectional |
+| Inappropriate Intimacy | Move Method; Move Field; Extract Class; Hide Delegate; Promote to Public Interface; Change Bidirectional Association to Unidirectional |
 | Incomplete Library Class | Introduce Foreign Method; Introduce Local Extension |
 | Message Chains | Hide Delegate; Extract Method + Move Method |
 | Middle Man | Remove Middle Man |
+| Escaped Seam (Facehugger) | Re-cut Seam; Move Method (Push Behavior to Owner); Remove Fallback (Hard Cut); Extract Class (Declare as Component) |
 
 Secondary / supporting techniques appear in the individual smell Treat lists.
