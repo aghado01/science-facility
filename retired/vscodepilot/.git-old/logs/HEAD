@@ -1,0 +1,10 @@
+0000000000000000000000000000000000000000 cea4d3d345347b8ab4574e4fb2e511f72ae2a322 Azriel Ghadooshahy <azriel.ghadooshahy@gmail.com> 1763363363 -0800	commit (initial): whitespace and git attributes
+cea4d3d345347b8ab4574e4fb2e511f72ae2a322 c6a0e3f776f6b2ef179b7253dac506296469e571 Azriel Ghadooshahy <azriel.ghadooshahy@gmail.com> 1763570324 -0800	commit: renormalized after lots of edits
+c6a0e3f776f6b2ef179b7253dac506296469e571 1c5c13a1e16e642ac810ebfe6f49f0a911788c45 Azriel Ghadooshahy <azriel.ghadooshahy@gmail.com> 1763650561 -0800	commit: added parallel functions to ts
+1c5c13a1e16e642ac810ebfe6f49f0a911788c45 eaa17c0b6758f0f106e3f245d10c4997540a43dc Azriel Ghadooshahy <azriel.ghadooshahy@gmail.com> 1763654127 -0800	commit: updated parallel toolbox and invocation helper to v2 class-hybrid implementation
+eaa17c0b6758f0f106e3f245d10c4997540a43dc ea8c6bbae59456706b69545b39942c7d95d7aa04 Azriel Ghadooshahy <azriel.ghadooshahy@gmail.com> 1763656328 -0800	commit: renamed powershell lib files
+ea8c6bbae59456706b69545b39942c7d95d7aa04 c20856d6de7ccb5779570b152195d77eafa7da0a Azriel Ghadooshahy <azriel.ghadooshahy@gmail.com> 1764124825 -0800	commit: various
+c20856d6de7ccb5779570b152195d77eafa7da0a 0000000000000000000000000000000000000000 Azriel Ghadooshahy <azriel.ghadooshahy@gmail.com> 1764124860 -0800	Branch: renamed refs/heads/main to refs/heads/main
+c20856d6de7ccb5779570b152195d77eafa7da0a c20856d6de7ccb5779570b152195d77eafa7da0a Azriel Ghadooshahy <azriel.ghadooshahy@gmail.com> 1764124860 -0800	Branch: renamed refs/heads/main to refs/heads/main
+c20856d6de7ccb5779570b152195d77eafa7da0a 84db2df837007e9867d1b02b2ceb24f12454816b Azriel Ghadooshahy <azriel.ghadooshahy@gmail.com> 1764526654 -0500	commit: misc
+84db2df837007e9867d1b02b2ceb24f12454816b 68efd02942b3634e9c98986dfd0d79e0cf59c9f9 Azriel Ghadooshahy <azriel.ghadooshahy@gmail.com> 1765239445 -0500	commit: moved adhoc tests to .copilot, updated ignores, added .snapignore

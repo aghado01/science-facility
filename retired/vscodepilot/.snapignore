@@ -1,0 +1,8 @@
+.snapshot/
+*.snapshot/
+.copilot/
+.depr/
+.runtime/
+*.md
+*.json
+LICENSE

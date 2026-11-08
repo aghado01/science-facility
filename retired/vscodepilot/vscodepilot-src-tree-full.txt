@@ -1,0 +1,41 @@
+📦src
+ ┣ 📂powershell
+ ┃ ┣ 📂.depr
+ ┃ ┃ ┣ 📜copilot-worker.psm1
+ ┃ ┃ ┣ 📜extension-console.ps1
+ ┃ ┃ ┣ 📜hashing-primitives.psm1
+ ┃ ┃ ┣ 📜invoke-parallel-toolbox.ps1
+ ┃ ┃ ┣ 📜Invoke-ParForPowerShell.ps1
+ ┃ ┃ ┣ 📜jso-toolbox-cp.psm1
+ ┃ ┃ ┣ 📜parallel-toolbox-cp.psm1
+ ┃ ┃ ┣ 📜parallel-toolbox-v2-draft.psm1
+ ┃ ┃ ┣ 📜run-job-worker.ps1
+ ┃ ┃ ┗ 📜sim-hash.psm1
+ ┃ ┣ 📜agent-linter-ps.psm1
+ ┃ ┣ 📜jso-engine.psm1
+ ┃ ┣ 📜online-learner.psm1
+ ┃ ┣ 📜parallel-async-worker.ps1
+ ┃ ┣ 📜parallel-engine-cli.ps1
+ ┃ ┣ 📜parallel-engine-v2.psm1
+ ┃ ┣ 📜supervisor-host-launch.ps1
+ ┃ ┗ 📜supervisor-host.psm1
+ ┣ 📂typescript
+ ┃ ┣ 📜copilot-primer.ts
+ ┃ ┣ 📜copilot-toolbelt.d.ts
+ ┃ ┣ 📜copilot-toolbelt.ts
+ ┃ ┣ 📜job-store.ts
+ ┃ ┣ 📜jso-blackbelt.d.ts
+ ┃ ┣ 📜jso-blackbelt.ts
+ ┃ ┣ 📜linter-ps.ts
+ ┃ ┣ 📜parallel-tools.d.ts
+ ┃ ┣ 📜parallel-tools.ts
+ ┃ ┣ 📜power-tools.d.ts
+ ┃ ┣ 📜power-tools.ts
+ ┃ ┣ 📜readSnapshot-stub.ts
+ ┃ ┣ 📜recipe-types.ts
+ ┃ ┣ 📜safe-shell.d.ts
+ ┃ ┣ 📜safe-shell.ts
+ ┃ ┣ 📜structural-linter.ts
+ ┃ ┗ 📜supervisor-bridge.ts
+ ┣ 📜extension.ts
+ ┗ 📜verify-types.ts

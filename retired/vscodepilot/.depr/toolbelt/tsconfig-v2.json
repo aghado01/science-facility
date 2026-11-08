@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "lib": ["ES2022"],
+    "declaration": true,
+    "outDir": "../jso/dist",
+    "rootDir": "../jso",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "moduleResolution": "node",
+    "types": ["node"],
+    "allowSyntheticDefaultImports": true
+  },
+  "include": [
+    "../jso/jso-belt.ts"
+  ],
+  "exclude": [
+    "../jso/node_modules",
+    "../jso/dist",
+    "../jso/**/*.psm1"
+  ]
+}

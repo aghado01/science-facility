@@ -1,0 +1,30 @@
+{
+  "name": "@copilot-core/console-cybernetics",
+  "version": "0.1.0",
+  "description": "Console Cybernetics - PowerShell jso-engine with TypeScript belt wrapper",
+  "main": "dist/copilot-toolbelt.js",
+  "types": "dist/copilot-toolbelt.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "test": "echo \"No tests yet\""
+  },
+  "keywords": [
+    "jsonl",
+    "powershell",
+    "typescript",
+    "bloom-filter",
+    "streaming",
+    "indexing",
+    "copilot-tools",
+    "safe-shell",
+    "ripgrep"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "typescript": "^5.3.0"
+  },
+  "dependencies": {}
+}

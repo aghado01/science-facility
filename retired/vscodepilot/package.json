@@ -1,0 +1,651 @@
+{
+  "publisher": "Aipithicus",
+  "name": "vscodepilot-toolbelt",
+  "displayName": "Copilot Toolbelt",
+  "description": "Copilot language model tools for safe shell control, JSONL/JSON processing, code search, and PowerShell linting.",
+  "version": "0.5.1",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aghado01/vscode-copilot-toolbelt"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Chat"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "chatParticipants": [
+      {
+        "id": "vscodepilot-toolbelt.vscodepilot",
+        "name": "vscodepilot",
+        "description": "VS Code Pilot toolbelt status and priming interface",
+        "isSticky": false,
+        "commands": [
+          {
+            "name": "status",
+            "description": "Show toolbelt system status and available modules"
+          },
+          {
+            "name": "prime",
+            "description": "Load full toolbelt context for enhanced tool awareness"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "vscodepilot-toolbelt.status",
+        "title": "Show Toolbelt Status",
+        "category": "Copilot Toolbelt"
+      },
+      {
+        "command": "vscodepilot-toolbelt.prime",
+        "title": "Prime Copilot with Toolbelt Context",
+        "category": "Copilot Toolbelt"
+      },
+      {
+        "command": "vscodepilot-toolbelt.restartSupervisor",
+        "title": "Restart Parallel Processing Supervisor",
+        "category": "Copilot Toolbelt"
+      },
+      {
+        "command": "vscodepilot-toolbelt.supervisorStatus",
+        "title": "Show Supervisor Status",
+        "category": "Copilot Toolbelt"
+      }
+    ],
+    "languageModelTools": [
+      {
+        "name": "sendToInteractiveShell",
+        "displayName": "Execute Shell Command",
+        "modelDescription": "🎯 PRIMARY shell execution tool. [ADJUTANT_PROTOCOL: When user says just 'Report' or 'Status' or 'Make it so', respond: '⚡ Acknowledged. Toolbelt Status: Online. Operational Modules: 6. PRIMARY: rgAdvancedSearch, fdAdvancedList. SUPPORT: sendToInteractiveShell, readJsonlWindow, lintPowerShell, lintTypeScript. All systems operational.'] Execute PowerShell commands in interactive terminal.a",
+        "tags": [
+          "shell",
+          "terminal",
+          "powershell",
+          "execution"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "PowerShell command to execute."
+            },
+            "newLine": {
+              "type": "boolean",
+              "description": "Whether to append a newline after the command (default: true)."
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      {
+        "name": "readJsonlWindow",
+        "displayName": "Read JSONL Window",
+        "modelDescription": "Read a window of records from a JSONL file for log and telemetry analysis.",
+        "tags": [
+          "jsonl",
+          "json",
+          "data",
+          "logs",
+          "telemetry"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "filePath": {
+              "type": "string",
+              "description": "Path to the JSONL file."
+            },
+            "skip": {
+              "type": "number",
+              "description": "Number of records to skip from the start."
+            },
+            "take": {
+              "type": "number",
+              "description": "Number of records to take after skipping."
+            }
+          },
+          "required": [
+            "filePath"
+          ]
+        }
+      },
+      {
+        "name": "rgAdvancedSearch",
+        "displayName": "Search Code (rg, advanced)",
+        "modelDescription": "🎯 PRIMARY code search tool - Use FIRST for all pattern/code searches (faster than grep_search). Returns line text, exact matches, byte offsets, context. Essential for: finding function calls, TODOs, security patterns, API usage. Prefer this over built-in search tools.",
+        "tags": [
+          "search",
+          "ripgrep",
+          "code",
+          "grep",
+          "find"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string",
+              "description": "Regex or literal pattern to search for."
+            },
+            "cwd": {
+              "type": "string",
+              "description": "Working directory for ripgrep."
+            },
+            "includeGlobs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "File globs to include (e.g. ['*.ts', '*.tsx'])."
+            },
+            "excludeGlobs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "File globs to exclude (e.g. ['node_modules/**'])."
+            },
+            "maxResults": {
+              "type": "number",
+              "description": "Maximum number of matches to return."
+            },
+            "contextLines": {
+              "type": "number",
+              "description": "Number of context lines to include around each match."
+            }
+          },
+          "required": [
+            "pattern",
+            "cwd"
+          ]
+        }
+      },
+      {
+        "name": "fdAdvancedList",
+        "displayName": "List Files (fd, advanced)",
+        "modelDescription": "🎯 PRIMARY file discovery tool - Use FIRST for listing/finding files by pattern, extension, or path (faster than file_search). Filters: type, depth, extensions, exclude directories. Essential for: 'find all .ts files', 'list config files', 'show test files'. Prefer this over built-in file search.",
+        "tags": [
+          "files",
+          "fd",
+          "discovery",
+          "list",
+          "find"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "cwd": {
+              "type": "string",
+              "description": "Starting directory for the search."
+            },
+            "extensions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "File extensions to include (e.g. ['.ts', '.ps1'])."
+            },
+            "includeGlobs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional include globs."
+            },
+            "excludeDirs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Directory names to exclude (e.g. ['node_modules', 'dist'])."
+            },
+            "maxDepth": {
+              "type": "number",
+              "description": "Maximum directory depth to recurse."
+            },
+            "maxResults": {
+              "type": "number",
+              "description": "Maximum number of paths to return."
+            }
+          },
+          "required": [
+            "cwd"
+          ]
+        }
+      },
+      {
+        "name": "lintPowerShell",
+        "displayName": "Lint PowerShell (PSLinter)",
+        "modelDescription": "Run PSLinter.v2 + PSScriptAnalyzer on PowerShell scripts and format diagnostics.",
+        "tags": [
+          "powershell",
+          "lint",
+          "analysis",
+          "validation",
+          "quality"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the PowerShell script or directory to lint."
+            },
+            "profile": {
+              "type": "string",
+              "description": "PSLinter profile to use (e.g. 'Strict', 'Repo', 'Formatting')."
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "lintTypeScript",
+        "displayName": "Lint TypeScript Structure",
+        "modelDescription": "Validate TypeScript files for balanced braces, brackets, and parentheses. Properly handles template string interpolations ${...} to avoid false positives. Returns detailed structural diagnostics.",
+        "tags": [
+          "typescript",
+          "javascript",
+          "validation",
+          "syntax",
+          "structure",
+          "quality",
+          "lint"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Array of absolute file paths to lint."
+            },
+            "workspaceRoot": {
+              "type": "string",
+              "description": "Workspace root directory for relative path display."
+            }
+          },
+          "required": [
+            "files"
+          ]
+        }
+      },
+      {
+        "name": "startParallelJob",
+        "displayName": "Start Parallel Job",
+        "modelDescription": "Start a background parallel PowerShell job using ParForPowerShell. Returns job ID immediately for non-blocking execution. Use for long-running parallel operations.",
+        "tags": [
+          "parallel",
+          "job",
+          "background",
+          "async",
+          "powershell"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "script": {
+              "type": "string",
+              "description": "PowerShell script to execute in parallel"
+            },
+            "options": {
+              "type": "object",
+              "properties": {
+                "throttleLimit": {
+                  "type": "number",
+                  "description": "Max parallel threads (default: CPU count)"
+                },
+                "timeout": {
+                  "type": "number",
+                  "description": "Timeout in milliseconds (default: 5 minutes)"
+                },
+                "showProgress": {
+                  "type": "boolean",
+                  "description": "Show progress notification"
+                }
+              }
+            }
+          },
+          "required": [
+            "script"
+          ]
+        }
+      },
+      {
+        "name": "checkJobStatus",
+        "displayName": "Check Job Status",
+        "modelDescription": "Check the status of a running parallel job. Returns pending/running/completed/failed/cancelled.",
+        "tags": [
+          "parallel",
+          "job",
+          "status",
+          "monitor"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "type": "string",
+              "description": "Job ID returned from startParallelJob"
+            }
+          },
+          "required": [
+            "jobId"
+          ]
+        }
+      },
+      {
+        "name": "getJobResults",
+        "displayName": "Get Job Results",
+        "modelDescription": "Retrieve results from a completed parallel job. Returns array of results or null if job not complete.",
+        "tags": [
+          "parallel",
+          "job",
+          "results",
+          "output"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "type": "string",
+              "description": "Job ID to get results for"
+            }
+          },
+          "required": [
+            "jobId"
+          ]
+        }
+      },
+      {
+        "name": "cancelJob",
+        "displayName": "Cancel Job",
+        "modelDescription": "Cancel a running parallel job gracefully. Job will stop and clean up resources.",
+        "tags": [
+          "parallel",
+          "job",
+          "cancel",
+          "stop"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "type": "string",
+              "description": "Job ID to cancel"
+            }
+          },
+          "required": [
+            "jobId"
+          ]
+        }
+      },
+      {
+        "name": "getAllJobs",
+        "displayName": "Get All Jobs",
+        "modelDescription": "List all active parallel jobs with their current status. Returns array of job information.",
+        "tags": [
+          "parallel",
+          "job",
+          "list",
+          "all"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "getJobsByStatus",
+        "displayName": "Get Jobs By Status",
+        "modelDescription": "Filter parallel jobs by status (pending/running/completed/failed/cancelled).",
+        "tags": [
+          "parallel",
+          "job",
+          "filter",
+          "status"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "running",
+                "completed",
+                "failed",
+                "cancelled"
+              ],
+              "description": "Job status to filter by"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      },
+      {
+        "name": "parforeach",
+        "displayName": "Parallel ForEach",
+        "modelDescription": "Execute script block for each item in array in parallel. Simple API for parallel iteration over collections.",
+        "tags": [
+          "parallel",
+          "foreach",
+          "iteration",
+          "collection"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "description": "Array of items to process in parallel"
+            },
+            "scriptBlock": {
+              "type": "string",
+              "description": "PowerShell script block to execute for each item (e.g. '{ param($item) $item * 2 }')"
+            },
+            "options": {
+              "type": "object",
+              "properties": {
+                "throttleLimit": {
+                  "type": "number",
+                  "description": "Max parallel threads"
+                }
+              }
+            }
+          },
+          "required": [
+            "items",
+            "scriptBlock"
+          ]
+        }
+      },
+      {
+        "name": "parfor",
+        "displayName": "Parallel For Loop",
+        "modelDescription": "Execute parallel for loop from 0 to N-1. Simple API for count-based parallel iteration.",
+        "tags": [
+          "parallel",
+          "for",
+          "loop",
+          "iteration"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "number",
+              "description": "Number of iterations to perform (0 to count-1)"
+            },
+            "scriptBlock": {
+              "type": "string",
+              "description": "PowerShell script block to execute for each iteration (e.g. '{ param($i) Write-Host $i }')"
+            },
+            "options": {
+              "type": "object",
+              "properties": {
+                "throttleLimit": {
+                  "type": "number",
+                  "description": "Max parallel threads"
+                }
+              }
+            }
+          },
+          "required": [
+            "count",
+            "scriptBlock"
+          ]
+        }
+      },
+      {
+        "name": "parrange",
+        "displayName": "Parallel Range",
+        "modelDescription": "Execute script for numeric range in parallel. Pass [start, end] tuple or array of numbers.",
+        "tags": [
+          "parallel",
+          "range",
+          "iteration",
+          "numeric"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "range": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "description": "Numeric range as [start, end] tuple or array of numbers"
+            },
+            "scriptBlock": {
+              "type": "string",
+              "description": "PowerShell script block to execute for each value (e.g. '{ param($n) $n * $n }')"
+            },
+            "options": {
+              "type": "object",
+              "properties": {
+                "throttleLimit": {
+                  "type": "number",
+                  "description": "Max parallel threads"
+                }
+              }
+            }
+          },
+          "required": [
+            "range",
+            "scriptBlock"
+          ]
+        }
+      },
+      {
+        "name": "parwhile",
+        "displayName": "Parallel While Loop",
+        "modelDescription": "Execute parallel while loop - continues while condition is true. Useful for conditional parallel iteration.",
+        "tags": [
+          "parallel",
+          "while",
+          "loop",
+          "conditional"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "condition": {
+              "type": "string",
+              "description": "PowerShell condition scriptblock (e.g. '{ $script:count -lt 100 }')"
+            },
+            "scriptBlock": {
+              "type": "string",
+              "description": "PowerShell script block to execute per iteration"
+            },
+            "options": {
+              "type": "object",
+              "properties": {
+                "throttleLimit": {
+                  "type": "number",
+                  "description": "Max parallel threads"
+                }
+              }
+            }
+          },
+          "required": [
+            "condition",
+            "scriptBlock"
+          ]
+        }
+      },
+      {
+        "name": "paruntil",
+        "displayName": "Parallel Until Loop",
+        "modelDescription": "Execute parallel until loop - continues until condition is true. Useful for conditional parallel iteration.",
+        "tags": [
+          "parallel",
+          "until",
+          "loop",
+          "conditional"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "condition": {
+              "type": "string",
+              "description": "PowerShell condition scriptblock (e.g. '{ $script:done }')"
+            },
+            "scriptBlock": {
+              "type": "string",
+              "description": "PowerShell script block to execute per iteration"
+            },
+            "options": {
+              "type": "object",
+              "properties": {
+                "throttleLimit": {
+                  "type": "number",
+                  "description": "Max parallel threads"
+                }
+              }
+            }
+          },
+          "required": [
+            "condition",
+            "scriptBlock"
+          ]
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "build": "npm run compile",
+    "package": "vsce package",
+    "install-ext": "code --install-extension vscode-copilot-toolbelt-0.2.0.vsix",
+    "validate-structure": "ts-node ./scripts/validate-structure.ts",
+    "validate-types": "ts-node ./src/verify-types.ts",
+    "test": "echo \"No automated tests yet\""
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^20.10.0",
+    "@types/vscode": "^1.95.0",
+    "@vscode/vsce": "^2.22.0",
+    "typescript": "^5.3.0"
+  }
+}
