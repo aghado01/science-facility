@@ -1,0 +1,11 @@
+Neurospectrum works:
+• Graph: we model the neural substrate as a graph. Nodes are neurons, collections of neurons, or brain regions; edges encode proximity, anatomical connectivity, or functional coupling. Neural activity becomes a time-varying signal on this graph.
+• Space: multiscale graph wavelets capture spatial patterning at each timepoint, from local circuit dynamics to distributed patterns across functional networks. We replace fixed, uniform weights with learnable attention over nodes and scales, interpretable as region and scale importance. To our knowledge, this is the first use of attention over graph wavelet coefficients.
+• Time: a Temporal-PHATE-regularized (Busch et al. 2023) autoencoder compresses the spatial embeddings into a low-dimensional latent trajectory that reflects both the similarity of brain states and their temporal ordering.
+• Geometry: we summarize this trajectory with curvature, path signatures, persistent homology (Betti curves), and an RNN. All are differentiable, so representation and prediction are optimized jointly, end-to-end.
+ 
+What we found:
+• Synthetic Kuramoto oscillators: Neurospectrum outperforms baselines in recovering the coupling strength η from observed dynamics, an inverse problem.
+• Ca2+ imaging of mouse primary visual cortex viewing sinusoidal gratings: Neurospectrum consistently outperformed baselines in predicting stimulus identity.
+• Human fMRI: resting-state scans before and after a decision-making task, in 27 unmedicated individuals with OCD and 31 healthy controls. With subjects held out per fold, Neurospectrum outperformed all baselines in classifying OCD vs. Healthy Control. After the task, trajectories showed more frequent, localized sharp turns, and this curvature increase was significantly greater in OCD than HC across both sexes, especially in males.
+• Learned attention highlighted the Postcentral Gyrus and Putamen in females and the Superior Frontal Sulcus in males, consistent with regions previously implicated in OCD. These regions are associative, not established drivers of OCD.
