@@ -1,9 +1,10 @@
 {
   "mcpServers": {
     "para-agent": {
-      "command": "node",
+      "command": "pwsh",
       "args": [
-        "./mcp/para-agent/src/index.js"
+        "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+        "./mcp/para-agent/scripts/para-agent.ps1"
       ],
       "env": {
         "PSMUX_NO_WARM": "1",

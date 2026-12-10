@@ -48,14 +48,14 @@ From the para-agent directory, restore Node and the locked npm packages with Pow
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/node/restore-node.ps1
 ```
 
-The restore script uses `PARA_NODE_RUNTIME`.
+The restore, MCP launcher, quarantine CLI, and test runner all use `PARA_NODE_RUNTIME`.
 
 | Mode | Runtime selection |
 |---|---|
 | `local` (default) | Uses the exact release pinned in [runtime.json](brewery/node/runtime.json) under `deps/bin/node/`. Restore downloads it on first use and verifies the archive against its pinned SHA-256. |
 | `system` | Uses the executable named by `NODE`, then `npm_node_execpath`, then the first `node` on `PATH`. An invalid explicit selection fails. Requires Node 24 or newer with native TypeScript enabled, and npm for restore. |
 
-To use an existing install, set these variables in the environment that runs restore. For an install directory, put the directory containing the executable first on `PATH`. For an exact executable, set `NODE` to its absolute file path. npm also supplies `NODE` to its package scripts. `NODE_PATH` controls module lookup. [npm run](https://docs.npmjs.com/cli/v11/commands/npm-run/) · [Node module search](https://nodejs.org/api/modules.html#loading-from-the-global-folders)
+To use an existing install, set these variables in the environment that runs restore and launches your MCP client. For an install directory, put the directory containing the executable first on `PATH`. For an exact executable, set `NODE` to its absolute file path. npm also supplies `NODE` to its package scripts. `NODE_PATH` controls module lookup. [npm run](https://docs.npmjs.com/cli/v11/commands/npm-run/) · [Node module search](https://nodejs.org/api/modules.html#loading-from-the-global-folders)
 
 ```powershell
 $env:PARA_NODE_RUNTIME = 'system'
@@ -63,18 +63,18 @@ $env:NODE = (Get-Command node -CommandType Application | Select-Object -First 1)
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/node/restore-node.ps1
 ```
 
-Then register it with your MCP client. `PARA_MUX_BIN` should be an absolute path — it makes the server immune to the multiplexer not being on `PATH`, which matters on Windows where a `PATH` registered after the client launched is invisible to it.
+The repository MCP registration uses the launcher directly. For a separate client, replace the example paths below with absolute paths on that host. A GUI client can set the runtime variables in the registration's `env` block.
 
 ```json
 {
   "mcpServers": {
     "para-agent": {
-      "command": "node",
-      "args": ["D:\\aghado01\\science-facility\\mcp\\para-agent\\src\\index.js"],
+      "command": "pwsh",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "/absolute/path/to/para-agent/scripts/para-agent.ps1"],
       "env": {
-        "PARA_MUX_BIN": "C:\\Users\\azrie\\PDenv\\psmux\\psmux.exe",
+        "PARA_MUX_BIN": "/absolute/path/to/para-agent/deps/bin/mux/tmux.exe",
         "PARA_MUX_NAMESPACE": "para",
-        "PSMUX_CONFIG_FILE": "C:\\Users\\azrie\\PDenv\\psmux\\psmux.conf",
+        "PSMUX_CONFIG_FILE": "/absolute/path/to/para-agent/config/mux/mux.conf",
         "PSMUX_NO_WARM": "1"
       }
     }

@@ -6,11 +6,11 @@
   "type": "module",
   "main": "src/index.js",
   "bin": {
-    "para-agent": "src/index.js",
-    "para-agent-quarantine": "src/quarantine-admin.js"
+    "para-agent": "scripts/para-agent.ps1",
+    "para-agent-quarantine": "scripts/para-agent-quarantine.ps1"
   },
   "scripts": {
-    "start": "node src/index.js",
+    "start": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/para-agent.ps1",
     "test": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./tests/run.ps1",
     "test:live": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./tests/run.ps1 -Live"
   },

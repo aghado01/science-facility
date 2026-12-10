@@ -12,7 +12,7 @@ Para-agent exists as science-facility research project but by design is meant to
 
 **Dependencies are pinned once for the whole package and consumers reach into the shared core.** One canonical npm project at `brewery/node` declares the union of everything para-agent needs from Node; nobody gets their own `{tool}/node_modules`. What shows up as a dependency for one use case is usually a dependency of something not built yet, so a consumer owns the driver or adapter it writes against a library and does not own the library itself. `tests/package-layout.test.js` fails on a second dependency declaration or a nested `node_modules`.
 
-Two consequences worth knowing. `node_modules` at the package root is a directory junction onto `deps/node_modules`, because Node resolves bare specifiers by walking up from the importing file and will not look inside `deps/` — it is the one part of a working tree that cannot be derived from tracked files, and a clone without it fails on the first import. And `package.json` at the package root is the *manifest* only — `type`, `main`, `bin`, scripts — because Node reads those by walking up too; the dependency pins and lockfile are a rehydration recipe and live in `brewery/node/`. Same filename, two different jobs, deliberately separated.
+The root `package.json` declares the module type, entry points, scripts, and supported Node range. `src/deps.js` resolves the locked packages directly from `deps/node_modules`. The restore recipe and local runtime pin live under `brewery/node/`. The launchers and tests select local or system Node through the [runtime settings](README.md#install).
 
 [config](./config) is where config for various tools is stored and managed, with sub-directories per config's provenance. 
 

@@ -82,8 +82,8 @@ test("PACKAGE-LAYOUT: the root manifest declares the package and no dependencies
 
   assert.equal(manifest.type, "module", "Node resolves module type by walking up from each source file");
   assert.equal(typeof manifest.main, "string");
-  assert.equal(manifest.bin["para-agent"], "src/index.js");
-  assert.equal(manifest.bin["para-agent-quarantine"], "src/quarantine-admin.js");
+  assert.equal(manifest.bin["para-agent"], "scripts/para-agent.ps1");
+  assert.equal(manifest.bin["para-agent-quarantine"], "scripts/para-agent-quarantine.ps1");
 
   for (const field of MANIFEST_MUST_NOT_HAVE) {
     assert.equal(manifest[field], undefined, `${field} belongs in the brewery recipe, not the manifest`);

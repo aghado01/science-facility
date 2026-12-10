@@ -309,13 +309,12 @@ test("a live writable owner remains authoritative over offline reconciliation", 
   assert.equal((await owner.readHeader()).session.session_id, SESSION);
 });
 
-test("package metadata and direct entry expose the separate administrative command", async () => {
+test("package metadata exposes the separate administrative launcher", async () => {
   const packageRoot = path.dirname(path.dirname(ADMIN_PATH));
   // The root manifest is where the command is declared; the brewery lock only pins dependencies
   // and says nothing about para-agent's own CLI surface. package-layout.test.js keeps those two
   // sets of fields apart.
   const manifest = JSON.parse(await fs.readFile(path.join(packageRoot, "package.json"), "utf8"));
-  assert.equal(manifest.bin["para-agent-quarantine"], "src/quarantine-admin.js");
-  assert.equal(manifest.engines.node, ">=24.0.0");
-  assert.match(await fs.readFile(ADMIN_PATH, "utf8"), /^#!\/usr\/bin\/env node\r?\n/);
+  const launcher = path.join(packageRoot, manifest.bin["para-agent-quarantine"]);
+  assert.match(await fs.readFile(launcher, "utf8"), /Invoke-ParaNodeEntry 'quarantine-admin\.js'/);
 });

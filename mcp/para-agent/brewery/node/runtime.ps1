@@ -52,3 +52,16 @@ function Resolve-ParaNode {
     }
     return $candidate
 }
+
+function Invoke-ParaNodeEntry([string]$ScriptName, [string[]]$Arguments) {
+    # Inherit the MCP client's stdio handles directly, including stdin and EOF.
+    $start = [Diagnostics.ProcessStartInfo]::new((Resolve-ParaNode))
+    $start.UseShellExecute = $false
+    $start.ArgumentList.Add((Join-Path $PSScriptRoot '../../src' $ScriptName))
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $child = [Diagnostics.Process]::Start($start)
+    try {
+        $child.WaitForExit()
+        return $child.ExitCode
+    } finally { $child.Dispose() }
+}
