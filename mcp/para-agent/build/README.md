@@ -56,5 +56,4 @@ appears here.
 
 ## Current state
 
-Empty. Nothing routes here yet. The first occupant should be `build/node/npm-cache/` when the node
-restore recipe is written; see [brewery/README.md](../brewery/README.md).
+The Node restore recipe uses `build/node/` for the npm cache, its restore lock, and temporary archive extraction. See [brewery/README.md](../brewery/README.md).

@@ -316,6 +316,6 @@ test("package metadata and direct entry expose the separate administrative comma
   // sets of fields apart.
   const manifest = JSON.parse(await fs.readFile(path.join(packageRoot, "package.json"), "utf8"));
   assert.equal(manifest.bin["para-agent-quarantine"], "src/quarantine-admin.js");
-  assert.equal(manifest.engines.node, ">=20");
+  assert.equal(manifest.engines.node, ">=24.0.0");
   assert.match(await fs.readFile(ADMIN_PATH, "utf8"), /^#!\/usr\/bin\/env node\r?\n/);
 });

@@ -1,8 +1,8 @@
 # deps/
 
 Where para-agent's executable dependencies live — the fetched and compiled things it actually runs
-against. Third-party and first-party alike, though today all three shelves are third-party: the
-vendored nushell, the mux binary, and `node_modules`. A first-party executable built from
+against. Third-party and first-party alike, though today the shelves are third-party: the
+vendored nushell, the mux binary, the pinned local Node distribution, and `node_modules`. A first-party executable built from
 para-agent's own `src/` would land here the same way, by the same route.
 
 **Everything here is ignored** (`deps/**`, with this file ignore-negated). A clean clone starts
@@ -33,7 +33,8 @@ that something was in the wrong directory.
 
 | Path | Contents | Recipe |
 |---|---|---|
-| `deps/node_modules/` | the locked dependency graph | `brewery/node/` — complete (`restore-node.ps1`) |
+| `deps/bin/node/` | versioned Node distributions with bundled npm | `brewery/node/runtime.json` and `restore-node.ps1` in local mode |
+| `deps/node_modules/` | the locked dependency graph for either runtime mode | `brewery/node/` (`restore-node.ps1`) |
 | `deps/bin/nu/` | nushell `0.114.1` and its plugins | none — hand-deposited |
 | `deps/bin/mux/` | `tmux 3.3.7` | none — hand-deposited |
 

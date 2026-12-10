@@ -70,7 +70,7 @@ which recipe produced it.
 
 | Shelf | Recipe | Payload | State |
 |---|---|---|---|
-| node | `brewery/node/` — `package.json`, `package-lock.json`, `restore-node.ps1` | `deps/node_modules` | **complete** |
+| node | `brewery/node/` — runtime archive pins, npm lock, and restore script | `deps/bin/node/` and `deps/node_modules/` | **complete** |
 | nu | — | `deps/bin/nu/` | **no recipe** — hand-deposited |
 | mux | — | `deps/bin/mux/` | **no recipe** — hand-deposited |
 
@@ -82,7 +82,7 @@ the package root as `package.json`, because Node reads `type` and `main` by walk
 source file and never reaches this directory. The two files are different jobs with the same name;
 keep dependency edits here and manifest edits there.
 
-`restore-node.ps1` executes the node recipe:
+`restore-node.ps1` selects the runtime using the [package install settings](../README.md#install). Local mode installs the verified release from `runtime.json` under `deps/bin/node/`. System mode uses the selected host executable. Both modes install the same dependency graph.
 
 1. Stage copies of `package.json` and `package-lock.json` into the install prefix — `npm ci`
    requires its manifest and lock beside the target. Those copies are ignored; edit only the
@@ -118,4 +118,3 @@ layout:
 
 - **No restore script for nu and mux.** node has complete pins and a working restore script; nu and
   mux have neither.
-- **`build/` is empty** — nothing routes there until a recipe exists to route.

@@ -42,10 +42,25 @@ The frozen boundary is [MEDIATED-EXCHANGE-CONTRACT.md](contract/MEDIATED-EXCHANG
 
 ## Install
 
-Node.js 20 or newer is required.
+From the para-agent directory, restore Node and the locked npm packages with PowerShell 7. The default restore uses `tar` to unpack the verified Node distribution and uses its bundled npm.
 
-```bash
-npm install
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/node/restore-node.ps1
+```
+
+The restore script uses `PARA_NODE_RUNTIME`.
+
+| Mode | Runtime selection |
+|---|---|
+| `local` (default) | Uses the exact release pinned in [runtime.json](brewery/node/runtime.json) under `deps/bin/node/`. Restore downloads it on first use and verifies the archive against its pinned SHA-256. |
+| `system` | Uses the executable named by `NODE`, then `npm_node_execpath`, then the first `node` on `PATH`. An invalid explicit selection fails. Requires Node 24 or newer with native TypeScript enabled, and npm for restore. |
+
+To use an existing install, set these variables in the environment that runs restore. For an install directory, put the directory containing the executable first on `PATH`. For an exact executable, set `NODE` to its absolute file path. npm also supplies `NODE` to its package scripts. `NODE_PATH` controls module lookup. [npm run](https://docs.npmjs.com/cli/v11/commands/npm-run/) · [Node module search](https://nodejs.org/api/modules.html#loading-from-the-global-folders)
+
+```powershell
+$env:PARA_NODE_RUNTIME = 'system'
+$env:NODE = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/node/restore-node.ps1
 ```
 
 Then register it with your MCP client. `PARA_MUX_BIN` should be an absolute path — it makes the server immune to the multiplexer not being on `PATH`, which matters on Windows where a `PATH` registered after the client launched is invisible to it.

@@ -5,7 +5,7 @@
   "description": "Canonical npm recipe for the Node dependency payload materialized under deps/node_modules. Declares the union of what para-agent needs from the Node side; the package manifest lives at the package root.",
   "packageManager": "npm@11.13.0",
   "engines": {
-    "node": ">=20",
+    "node": ">=24.0.0",
     "npm": ">=11"
   },
   "dependencies": {
