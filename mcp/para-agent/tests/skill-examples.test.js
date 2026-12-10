@@ -2,17 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { importDependency, requireDependency } from "../src/node-modules.ts";
 
 import { server } from "../src/index.js";
 import { memoryTransportPair } from "./support/memory-transport.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skillRoot = path.resolve(here, "../skills/primary");
-const depsRequire = createRequire(path.join(skillRoot, "../../deps/node_modules/index.js"));
-const Ajv = depsRequire("ajv");
-const { Client } = await import(pathToFileURL(depsRequire.resolve("@modelcontextprotocol/sdk/client/index.js")).href);
+const Ajv = requireDependency("ajv");
+const { Client } = await importDependency("@modelcontextprotocol/sdk/client/index.js");
 const expected = new Map([
   ["references/execution.md", ["delegate", "run", "send", "wait", "read"]],
   ["references/scrutiny.md", [

@@ -1,9 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { importDependency } from "../src/node-modules.ts";
 
 import {
   registerNativeSkills,
@@ -15,10 +13,7 @@ import { TranscriptStore } from "../src/transcript.js";
 import { memoryTransportPair } from "./support/memory-transport.js";
 import { validInvocationDescriptor } from "./support/fixtures.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const packageRoot = path.resolve(here, "../../para-agent");
-const depsRequire = createRequire(path.join(packageRoot, "deps", "node_modules", "index.js"));
-const { Client } = await import(pathToFileURL(depsRequire.resolve("@modelcontextprotocol/sdk/client/index.js")).href);
+const { Client } = await importDependency("@modelcontextprotocol/sdk/client/index.js");
 
 function parsedResult(result) {
   assert.ok(Array.isArray(result.content));

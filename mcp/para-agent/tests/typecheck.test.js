@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireDependency, resolveDependency } from "../src/node-modules.ts";
 
 import {
   isNormalizedRecordKind,
@@ -11,13 +12,15 @@ import {
 
 const TEST_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = path.resolve(TEST_ROOT, "..");
-const TSC_BIN = path.join(PACKAGE_ROOT, "deps", "node_modules", "typescript", "bin", "tsc");
 const TSCONFIG = path.join(PACKAGE_ROOT, "tsconfig.json");
 
 test("TYPECHECK: tsc --noEmit passes with zero diagnostics", () => {
+  const compiler = "typescript/package.json";
+  const tsc = path.resolve(path.dirname(resolveDependency(compiler)), requireDependency(compiler).bin.tsc);
+  const typeRoots = path.dirname(path.dirname(resolveDependency("@types/node/package.json")));
   const result = spawnSync(
     process.execPath,
-    [TSC_BIN, "--noEmit", "--pretty", "false", "-p", TSCONFIG],
+    [tsc, "--noEmit", "--pretty", "false", "--typeRoots", typeRoots, "-p", TSCONFIG],
     {
       cwd: PACKAGE_ROOT,
       encoding: "utf8",

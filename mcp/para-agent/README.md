@@ -48,12 +48,12 @@ From the para-agent directory, restore Node and the locked npm packages with Pow
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/node/restore-node.ps1
 ```
 
-The restore, MCP launcher, quarantine CLI, and test runner all use `PARA_NODE_RUNTIME`.
+The MCP launcher, quarantine CLI, and test runner share two independent settings. `PARA_NODE_RUNTIME` selects the executable. `PARA_NODE_MODULES` selects where para-agent resolves packages.
 
 | Mode | Runtime selection |
 |---|---|
 | `local` (default) | Uses the exact release pinned in [runtime.json](brewery/node/runtime.json) under `deps/bin/node/`. Restore downloads it on first use and verifies the archive against its pinned SHA-256. |
-| `system` | Uses the executable named by `NODE`, then `npm_node_execpath`, then the first `node` on `PATH`. An invalid explicit selection fails. Requires Node 24 or newer with native TypeScript enabled, and npm for restore. |
+| `system` | Uses the executable named by `NODE`, then `npm_node_execpath`, then the first `node` on `PATH`. An invalid explicit selection fails. Requires Node 24 or newer with native TypeScript enabled. |
 
 To use an existing install, set these variables in the environment that runs restore and launches your MCP client. For an install directory, put the directory containing the executable first on `PATH`. For an exact executable, set `NODE` to its absolute file path. npm also supplies `NODE` to its package scripts. `NODE_PATH` controls module lookup. [npm run](https://docs.npmjs.com/cli/v11/commands/npm-run/) · [Node module search](https://nodejs.org/api/modules.html#loading-from-the-global-folders)
 
@@ -62,6 +62,20 @@ $env:PARA_NODE_RUNTIME = 'system'
 $env:NODE = (Get-Command node -CommandType Application | Select-Object -First 1).Source
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/node/restore-node.ps1
 ```
+
+| `PARA_NODE_MODULES` | Package lookup |
+|---|---|
+| `local` (default) | Para-agent requires its direct dependencies to resolve inside the locked `deps/node_modules` graph. |
+| `system` | Node searches the source directory's ancestor `node_modules` folders, then the directories on `NODE_PATH` in order. |
+
+For example, to use an existing shared graph, set these in the environment of the MCP client and test runner. `NODE_PATH` takes directories **containing packages**. It accepts multiple entries separated by `;` on Windows or `:` on Unix.
+
+```powershell
+$env:PARA_NODE_MODULES = 'system'
+$env:NODE_PATH = '/absolute/path/to/shared/node_modules'
+```
+
+The [brewery manifest](brewery/node/package.json) lists the runtime packages under `dependencies`. The bounded typecheck also needs `typescript` and `@types/node` from the selected search path. The checked-in `tsconfig.json` supplies the local editor default. The bounded runner passes the selected type root to the compiler.
 
 The repository MCP registration uses the launcher directly. For a separate client, replace the example paths below with absolute paths on that host. A GUI client can set the runtime variables in the registration's `env` block.
 

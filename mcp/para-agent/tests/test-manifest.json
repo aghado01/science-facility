@@ -17,6 +17,11 @@
       "path": "typecheck.test.js"
     },
     {
+      "id": "node-modules",
+      "runner": "node-test",
+      "path": "node-modules.test.js"
+    },
+    {
       "id": "client-registry",
       "runner": "node-test",
       "path": "client-registry.test.js"
