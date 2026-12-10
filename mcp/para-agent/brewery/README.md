@@ -82,7 +82,7 @@ the package root as `package.json`, because Node reads `type` and `main` by walk
 source file and never reaches this directory. The two files are different jobs with the same name;
 keep dependency edits here and manifest edits there.
 
-`restore-node.ps1` selects the runtime using the [package install settings](../README.md#install). Local mode installs the verified release from `runtime.json` under `deps/bin/node/`. System mode uses the selected host executable. Both modes install the same dependency graph.
+`restore-node.ps1` selects the executable using `PARA_NODE_RUNTIME`. It then checks runtime imports if `PARA_NODE_MODULES=system`, or installs the local graph with the following steps. See [package install settings](../README.md#install).
 
 1. Stage copies of `package.json` and `package-lock.json` into the install prefix — `npm ci`
    requires its manifest and lock beside the target. Those copies are ignored; edit only the
@@ -91,8 +91,7 @@ keep dependency edits here and manifest edits there.
    restoration never rewrites the canonical lock.
 3. Verify the staged lock has not drifted from the canonical lock, and fail if it has.
 
-Third-party dependencies are resolved directly from `deps/node_modules` via `src/deps.js` without
-requiring root junctions.
+Source and tests use `src/node-modules.ts` to resolve dependencies against the selected graph.
 
 To move dependency versions deliberately: edit `package.json` here, regenerate the lock with npm,
 review the lock diff, then run the restore recipe.

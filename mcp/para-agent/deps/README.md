@@ -34,13 +34,13 @@ that something was in the wrong directory.
 | Path | Contents | Recipe |
 |---|---|---|
 | `deps/bin/node/` | versioned Node distributions with bundled npm | `brewery/node/runtime.json` and `restore-node.ps1` in local mode |
-| `deps/node_modules/` | the locked dependency graph for either runtime mode | `brewery/node/` (`restore-node.ps1`) |
+| `deps/node_modules/` | the locked dependency graph for `PARA_NODE_MODULES=local` | `brewery/node/` (`restore-node.ps1`) |
 | `deps/bin/nu/` | nushell `0.114.1` and its plugins | none — hand-deposited |
 | `deps/bin/mux/` | `tmux 3.3.7` | none — hand-deposited |
 
 ## Direct consumption
 
-Node packages are resolved directly from `deps/node_modules` via `src/deps.js` (`createRequire`). No root junction is required or created.
+With local modules selected, `src/node-modules.ts` resolves para-agent's imports directly from `deps/node_modules`. Set `PARA_NODE_MODULES=system` to use Node's standard search paths. See [install settings](../README.md#install).
 
 `brewery/node/restore-node.ps1` materializes this shelf from the pinned recipe. Run it after a clean clone if `deps/node_modules` is absent.
 

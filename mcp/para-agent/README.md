@@ -48,7 +48,7 @@ From the para-agent directory, restore Node and the locked npm packages with Pow
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/node/restore-node.ps1
 ```
 
-The MCP launcher, quarantine CLI, and test runner share two independent settings. `PARA_NODE_RUNTIME` selects the executable. `PARA_NODE_MODULES` selects where para-agent resolves packages.
+The restore, MCP launcher, quarantine CLI, and test runner share two independent settings. `PARA_NODE_RUNTIME` selects the executable. `PARA_NODE_MODULES` selects where para-agent resolves packages.
 
 | Mode | Runtime selection |
 |---|---|
@@ -63,12 +63,12 @@ $env:NODE = (Get-Command node -CommandType Application | Select-Object -First 1)
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/node/restore-node.ps1
 ```
 
-| `PARA_NODE_MODULES` | Package lookup |
+| `PARA_NODE_MODULES` | Package lookup and restore behavior |
 |---|---|
-| `local` (default) | Para-agent requires its direct dependencies to resolve inside the locked `deps/node_modules` graph. |
-| `system` | Node searches the source directory's ancestor `node_modules` folders, then the directories on `NODE_PATH` in order. |
+| `local` (default) | Restore runs `npm ci` from the lockfile into `deps/node_modules`. Para-agent requires its direct dependencies to resolve inside that graph. |
+| `system` | Node searches the source directory's ancestor `node_modules` folders, then the directories on `NODE_PATH` in order. Restore checks the runtime imports and leaves package installation to the owner of those directories. |
 
-For example, to use an existing shared graph, set these in the environment of the MCP client and test runner. `NODE_PATH` takes directories **containing packages**. It accepts multiple entries separated by `;` on Windows or `:` on Unix.
+For example, to use an existing shared graph, set these in the environment of the MCP client and any restore or test process. `NODE_PATH` takes directories **containing packages**. It accepts multiple entries separated by `;` on Windows or `:` on Unix.
 
 ```powershell
 $env:PARA_NODE_MODULES = 'system'

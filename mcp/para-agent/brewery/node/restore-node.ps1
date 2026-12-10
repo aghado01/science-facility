@@ -1,4 +1,4 @@
-<# Restore the selected Node runtime and install the locked npm graph into deps/. #>
+<# Restore the selected Node runtime, then install local packages or verify system packages. #>
 [CmdletBinding()]
 param()
 
@@ -10,7 +10,10 @@ $packageRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $deps = Join-Path $packageRoot 'deps'
 $build = Join-Path $packageRoot 'build/node'
 $cache = Join-Path $build 'npm-cache'
-New-Item -ItemType Directory -Force -Path $deps, $cache | Out-Null
+$runtimeMode = Get-ParaNodeMode
+$moduleMode = $env:PARA_NODE_MODULES
+if (!$moduleMode) { $moduleMode = 'local' }
+if ($moduleMode -notin 'local', 'system') { throw "PARA_NODE_MODULES must be 'local' or 'system'." }
 
 function Install-LocalNode {
     $local = Get-ParaLocalNode
@@ -46,12 +49,22 @@ function Install-LocalNode {
     }
 }
 
-# Keep concurrent restores from modifying the same npm installation.
-$lock = [IO.File]::Open((Join-Path $build 'restore.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+$lock = $null
 $originalPath = $env:PATH
 try {
-    if ((Get-ParaNodeMode) -eq 'local') { Install-LocalNode }
+    if ($runtimeMode -eq 'local' -or $moduleMode -eq 'local') {
+        New-Item -ItemType Directory -Force -Path $build | Out-Null
+        $lock = [IO.File]::Open((Join-Path $build 'restore.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    }
+    if ($runtimeMode -eq 'local') { Install-LocalNode }
     $node = Resolve-ParaNode
+    if ($moduleMode -eq 'system') {
+        & $node (Join-Path $packageRoot 'src/deps.js')
+        if ($LASTEXITCODE -ne 0) { throw 'Para-agent dependency resolution failed.' }
+        Write-Host "Verified system packages with $node"
+        return
+    }
+    New-Item -ItemType Directory -Force -Path $deps, $cache | Out-Null
     $nodeDir = Split-Path -Parent $node
     # npm lifecycle scripts can invoke bare node. Give them the selected runtime too.
     $env:PATH = "$nodeDir$([IO.Path]::PathSeparator)$originalPath"
@@ -59,7 +72,7 @@ try {
     $npmCli = Join-Path $nodeDir $npmRelative
     if (!(Test-Path -LiteralPath $npmCli -PathType Leaf)) {
         # Some system package managers install npm separately from Node.
-        if ((Get-ParaNodeMode) -eq 'local') { throw "Bundled npm CLI missing at $npmCli." }
+        if ($runtimeMode -eq 'local') { throw "Bundled npm CLI missing at $npmCli." }
         $npmName = if ($IsWindows) { 'npm.cmd' } else { 'npm' }
         $npmCommand = (Get-Command $npmName -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
         $npmCli = if ($IsWindows) { Join-Path (Split-Path -Parent $npmCommand) $npmRelative } else { $npmCommand }
@@ -79,5 +92,5 @@ try {
     Write-Host "Restored deps/node_modules with $node"
 } finally {
     $env:PATH = $originalPath
-    $lock.Dispose()
+    if ($lock) { $lock.Dispose() }
 }
