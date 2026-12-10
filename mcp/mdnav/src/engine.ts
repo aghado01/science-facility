@@ -356,11 +356,12 @@ export class MdnavEngine {
       root?: string | undefined;
     } = {},
   ): Promise<Inventory> {
-    const { glob = "*.md", recursive = false, workDir, run, newRun = false, root } = options;
+    const { glob = "*.md", recursive, workDir, run, newRun = false, root } = options;
 
-    // A mount is a root plus everything Markdown beneath it. Recursion is not a
-    // choice there — "the corpus" means the corpus.
+    // A mount defaults to crawling the full tree beneath root, while explicit
+    // `recursive: false` keeps discovery shallow (and `paths` defaults shallow).
     const mountRoot = root ? resolve(root) : null;
+    const shouldRecurse = recursive ?? Boolean(mountRoot);
     const resolvedTargets = mountRoot ? [mountRoot] : paths.map((p) => resolve(p));
     if (resolvedTargets.length === 0) {
       throw new Error("discover needs a root or at least one path");
@@ -379,7 +380,7 @@ export class MdnavEngine {
       if (st.isFile()) {
         fileList.push(target);
       } else if (st.isDirectory()) {
-        this.crawlDirectory(target, glob, mountRoot ? true : recursive, fileList);
+        this.crawlDirectory(target, glob, shouldRecurse, fileList);
       }
     }
 
@@ -571,7 +572,7 @@ export class MdnavEngine {
       windows?: number | undefined;
     } = {},
   ): Promise<OutlineUnit[]> {
-    const { depth = 1, within, comp = false, byBreaks = false, windows } = options;
+    const { depth = 3, within, comp = false, byBreaks = false, windows } = options;
     const { docId, buf } = this.resolveDoc(docRef);
     const idx = this.getIndex(docId);
 

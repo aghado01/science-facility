@@ -420,8 +420,9 @@ export const DiscoverSchema = z.object({
   recursive: z
     .boolean()
     .optional()
-    .default(false)
-    .describe("Whether to crawl subdirectories recursively"),
+    .describe(
+      "Whether to crawl subdirectories recursively (default: true for root, false for paths)",
+    ),
   run: z
     .string()
     .optional()
@@ -464,7 +465,7 @@ export const OutlineSchema = z.object({
     .min(1)
     .max(6)
     .optional()
-    .default(1)
+    .default(3)
     .describe("Active heading depth (1..6)"),
   within: z
     .string()
@@ -513,7 +514,7 @@ export const ReadSchema = z.object({
     .describe("List of discontiguous heading IDs to batch read (e.g. ['H0003', 'H0019'])"),
   from: z.string().optional().describe("Start heading ID for contiguous span range"),
   to: z.string().optional().describe("End heading ID for contiguous span range"),
-  span: z.tuple([z.number(), z.number()]).optional().describe("Exact byte span [start, end)"),
+  span: z.array(z.number()).min(2).max(2).optional().describe("Exact byte span [start, end)"),
   extent: z
     .enum(["unit", "subtree"])
     .optional()
@@ -556,7 +557,7 @@ export const BatchReadSchema = z.object({
         headings: z.array(z.string()).optional().describe("Discontiguous heading IDs to read"),
         from: z.string().optional().describe("Start heading ID"),
         to: z.string().optional().describe("End heading ID"),
-        span: z.tuple([z.number(), z.number()]).optional().describe("Byte span [start, end)"),
+        span: z.array(z.number()).min(2).max(2).optional().describe("Byte span [start, end)"),
         label: z.string().optional().describe("Optional user label for the section"),
       }),
     )
