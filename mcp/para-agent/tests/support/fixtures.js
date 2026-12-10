@@ -6,6 +6,38 @@ export const TEST_ADAPTER = Object.freeze({
   profile_id: "codex-test-v1",
 });
 
+export function validInvocationDescriptor(overrides = {}) {
+  const integrationRevision = overrides.integration?.revision ?? "rev-1";
+  return {
+    descriptor_version: 1,
+    integration: { id: "codex", revision: integrationRevision },
+    adapter: { ...TEST_ADAPTER },
+    surface: "mediated",
+    mode: "constrained",
+    session_profile: { id: "restricted", revision: "rev-session-1" },
+    workspace: { id: "default", working_directory_id: "root" },
+    policy: {
+      session_sha256: "b".repeat(64),
+      effective_sha256: "b".repeat(64),
+    },
+    carrier: { kind: "stdin_utf8" },
+    stdio: { prompt: "stdin", semantic: "stdout", diagnostic: "stderr" },
+    readiness: {
+      executable: { state: "passed", evidence_kind: "host_binding", integration_revision: integrationRevision, available: true },
+      version: { state: "passed", evidence_kind: "cli_probe", integration_revision: integrationRevision, version: "0.147.0" },
+      configuration: { state: "not_applicable", evidence_kind: "profile_declaration", integration_revision: integrationRevision },
+      authentication: { state: "unknown", evidence_kind: "profile_declaration", integration_revision: integrationRevision },
+      capabilities: { state: "passed", evidence_kind: "profile_declaration", integration_revision: integrationRevision, capabilities: ["prompt_delivery", "terminal_events"] },
+      environment_sources: { state: "passed", evidence_kind: "environment_compiler", integration_revision: integrationRevision, required_count: 0, resolved_count: 0 },
+      environment_exact: { state: "passed", evidence_kind: "environment_compiler", integration_revision: integrationRevision, exact: true },
+      workspace: { state: "passed", evidence_kind: "workspace_resolver", integration_revision: integrationRevision, working_directory_id: "root" },
+      prompt_carrier: { state: "passed", evidence_kind: "carrier_check", integration_revision: integrationRevision, kind: "stdin_utf8" },
+      backend: { state: "passed", evidence_kind: "backend_check", integration_revision: integrationRevision, kind: "process" },
+    },
+    ...overrides,
+  };
+}
+
 export const TRACE_REF = "traces/test-session/xid-test.trace";
 
 export function validHeader(overrides = {}) {

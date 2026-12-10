@@ -30,12 +30,38 @@ import { MediatedTurnError, MediatedTurnService } from "./mediated-turn.js";
 import { ProcessNativeClient } from "./native-client.js";
 import { deriveConversationKey } from "./quarantine-reconciliation.js";
 import { RawTraceSink } from "./raw-trace.js";
+import {
+  assertEnvironmentBackend,
+  ClientIntegrationError,
+  compileClientEnvironment,
+} from "./client-integration/index.js";
+import { loadClientRegistry } from "./client-integration/default-config.ts";
 
 const mux = new Mux();
 const adapterEngine = new AdapterEngine();
 const nativeClient = new ProcessNativeClient();
 const conversationGate = new ConversationGate();
 const transcriptStores = new Map();
+let clientRegistryPromise = null;
+
+async function getClientRegistry() {
+  if (!clientRegistryPromise) {
+    clientRegistryPromise = (async () => {
+      if (!adapterEngine.initialized) await adapterEngine.init();
+      const { registry } = await loadClientRegistry({
+        adapterProfiles: adapterEngine.listProfiles(),
+        ...(process.env.PARA_CLIENT_HOST_BINDINGS_DIR
+          ? { hostBindingsDir: resolvePath(process.env.PARA_CLIENT_HOST_BINDINGS_DIR) }
+          : {}),
+      });
+      return registry;
+    })().catch((error) => {
+      clientRegistryPromise = null;
+      throw error;
+    });
+  }
+  return clientRegistryPromise;
+}
 
 /** Last capture per target, for delta reads. */
 const lastSeen = new Map();
@@ -82,6 +108,7 @@ async function readOnlyTranscriptFor(handle) {
 function createMediatedTurnService() {
   return new MediatedTurnService({
     adapterEngine,
+    getClientRegistry,
     storeForHandle: writableTranscriptFor,
     nativeClient,
     gate: conversationGate,
@@ -247,25 +274,77 @@ server.registerTool(
     description:
       "Create a detached session and return its pane handle. The session outlives this call and " +
       "every later one — its shell state, cwd and any running program persist until killed.\n\n" +
-      "Two shapes:\n" +
-      "  • Omit `command` to get a shell pane (defaults to Nushell with the selected profile). Drive it with `run`.\n" +
-      "  • Pass `command` to launch a program directly in the pane (an interactive agent, a REPL, " +
-      "a TUI). There is no shell, so `run` will not work — drive it with `send` / `wait` / `read`.",
+      "Strict tagged union — three mutually exclusive shapes (mixed shapes reject):\n" +
+      "  • Shell pane: omit `command`, `application`, and `sessionProfile` (optional `shell`, `profile`). Drive with `run`.\n" +
+      "  • Raw command pane: pass `command` only (no `shell`, `profile`, `application`, `sessionProfile`). Drive with `send`/`wait`/`read`.\n" +
+      "  • Managed client pane: pass `application` + `sessionProfile` (no `command`, `shell`, `profile`, `env`). Console surface; creates no mediated exchanges.",
     inputSchema: {
       name: z.string().describe("Short name for the session. Sanitized; ':' and '.' are not allowed."),
-      command: z.array(z.string()).optional()
-        .describe("Program and args to run instead of a shell, e.g. [\"python\",\"-i\"]."),
-      shell: z.enum(["nu", "pwsh", "bash"]).default("nu").describe("Shell substrate when command is omitted (default 'nu')."),
-      profile: z.enum(["para-agent", "primary-agent"]).default("para-agent")
-        .describe("Nushell profile for nu shell panes: 'para-agent' (worker) or 'primary-agent' (supervisor)."),
-      cwd: z.string().optional().describe("Working directory for the pane."),
-      env: z.record(z.string()).optional().describe("Environment variables for the pane."),
+      command: z.array(z.string()).min(1).optional()
+        .describe("Raw program and args to run instead of a shell, e.g. [\"python\",\"-i\"]."),
+      shell: z.enum(["nu", "pwsh", "bash"]).optional()
+        .describe("Shell substrate for shell panes (default 'nu'). Forbidden with `command` or `application`."),
+      profile: z.enum(["para-agent", "primary-agent"]).optional()
+        .describe("Nushell profile for nu shell panes: 'para-agent' (worker) or 'primary-agent' (supervisor). Forbidden with `command` or `application`."),
+      application: canonicalIdentityInput("application").optional()
+        .describe("Managed client application selector. Requires `sessionProfile`; forbidden with `command`, `shell`, `profile`, or `env`."),
+      sessionProfile: canonicalIdentityInput("sessionProfile").optional()
+        .describe("Managed client session profile selector. Requires `application`."),
+      cwd: z.string().optional().describe("Working directory for the pane (logical relative selector for managed panes)."),
+      env: z.record(z.string()).optional().describe("Environment variables for shell/raw panes. Forbidden on managed panes."),
       width: z.number().int().min(20).max(500).optional().describe("Pane width in columns (default 120)."),
       height: z.number().int().min(5).max(200).optional().describe("Pane height in rows (default 40)."),
     },
   },
-  async ({ name, command, shell = "nu", profile = "para-agent", cwd, env, width, height }) => {
+  async ({ name, command, shell, profile, application, sessionProfile, cwd, env, width, height }) => {
     try {
+      const hasCommand = command !== undefined;
+      const hasManaged = application !== undefined || sessionProfile !== undefined;
+      const hasShellFields = shell !== undefined || profile !== undefined;
+
+      if (hasCommand && hasManaged) {
+        return failMediated(new MediatedTurnError(
+          "SPAWN_SHAPE_AMBIGUOUS",
+          "spawn cannot mix raw `command` with managed `application`/`sessionProfile`",
+        ));
+      }
+      if (hasCommand && hasShellFields) {
+        return failMediated(new MediatedTurnError(
+          "SPAWN_SHAPE_AMBIGUOUS",
+          "spawn cannot mix raw `command` with shell-pane fields `shell`/`profile`",
+        ));
+      }
+      if (hasManaged) {
+        if (application === undefined || sessionProfile === undefined) {
+          return failMediated(new MediatedTurnError(
+            "SPAWN_SHAPE_AMBIGUOUS",
+            "managed spawn requires both `application` and `sessionProfile`",
+          ));
+        }
+        if (hasShellFields || env !== undefined) {
+          return failMediated(new MediatedTurnError(
+            "SPAWN_SHAPE_AMBIGUOUS",
+            "managed spawn forbids `shell`, `profile`, and raw `env`",
+          ));
+        }
+        const registry = await getClientRegistry();
+        const resolved = registry.resolve({
+          application,
+          surface: "managed-pane",
+          sessionProfile,
+        });
+        const envResult = compileClientEnvironment({
+          integrationEnvironment: resolved.integration.environment,
+          hostEnvironment: resolved.hostBinding.environment,
+          sessionEnvironment: resolved.sessionProfile.environment,
+          parentEnvironment: process.env,
+        });
+        assertEnvironmentBackend(envResult, { backend: "managed_mux" });
+        throw new ClientIntegrationError("CLIENT_ENV_ISOLATION_UNPROVEN");
+      }
+
+      const effectiveShell = shell ?? "nu";
+      const effectiveProfile = profile ?? "para-agent";
       const session = SESSION_PREFIX + sanitizeName(name);
       if (await mux.hasSession(session)) {
         return fail(new Error(`session '${session}' already exists — use it, or kill it first`));
@@ -274,9 +353,9 @@ server.registerTool(
       let spawnCommand = command;
       let spawnEnv = { ...(env ?? {}) };
 
-      if (!spawnCommand && shell === "nu") {
+      if (!spawnCommand && effectiveShell === "nu") {
         const nuBin = resolveNuBin();
-        const prof = getNuProfileConfig(profile, { workspaceRoot: cwd ?? WORKSPACE_ROOT });
+        const prof = getNuProfileConfig(effectiveProfile, { workspaceRoot: cwd ?? WORKSPACE_ROOT });
         spawnCommand = [nuBin, ...prof.args];
         spawnEnv = { ...prof.env, ...spawnEnv };
       }
@@ -292,14 +371,17 @@ server.registerTool(
       return reply({
         handle,
         session,
-        shell: command ? null : shell,
-        profile: command ? null : (shell === "nu" ? profile : null),
+        shell: command ? null : effectiveShell,
+        profile: command ? null : (effectiveShell === "nu" ? effectiveProfile : null),
         mode: command ? "program" : "shell",
         hint: command
           ? "Program pane: use send/wait/read. `run` is not applicable — there is no shell prompt."
-          : `Shell pane: use run for framed commands (dialect '${shell}').`,
+          : `Shell pane: use run for framed commands (dialect '${effectiveShell}').`,
       });
     } catch (err) {
+      if (err instanceof ClientIntegrationError || err instanceof MediatedTurnError || err?.code) {
+        return failMediated(err);
+      }
       return fail(err);
     }
   }
@@ -846,15 +928,21 @@ server.registerTool(
         .describe("One exact well-formed Unicode prompt. Control arguments do not belong in this string."),
       timeoutMs: z.number().int().min(500).max(3600000).optional()
         .describe("Native turn deadline in milliseconds. Timeout does not imply native stop unless confirmed."),
+      cwd: z.string().optional()
+        .describe("Logical relative working directory selector within the configured workspace."),
+      sessionProfile: canonicalIdentityInput("sessionProfile").optional()
+        .describe("Managed client session profile selector (default 'default')."),
     },
   },
-  async ({ handle, application, prompt, timeoutMs }, extra) => {
+  async ({ handle, application, prompt, timeoutMs, cwd, sessionProfile }, extra) => {
     try {
       const result = await mediatedTurnService.delegate({
         handle,
         application,
         prompt,
         timeoutMs,
+        ...(cwd !== undefined ? { cwd } : {}),
+        ...(sessionProfile !== undefined ? { sessionProfile } : {}),
         signal: extra?.signal,
         ...(extra?.requestId !== undefined ? { requestId: String(extra.requestId) } : {}),
       });

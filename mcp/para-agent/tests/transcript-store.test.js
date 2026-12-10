@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { TranscriptStore, TranscriptStoreError } from "../src/transcript.js";
-import { TEST_ADAPTER, completedCommit } from "./support/fixtures.js";
+import { TEST_ADAPTER, completedCommit, validInvocationDescriptor } from "./support/fixtures.js";
 
 async function tempWorkspace(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "para-transcript-test-"));
@@ -16,14 +16,16 @@ async function tempWorkspace(t) {
 }
 
 function acceptanceInput(overrides = {}) {
+  const adapter = overrides.adapter ?? { ...TEST_ADAPTER };
   return {
     prompt: "Give a bounded answer.",
     senderParticipantId: "primary",
     receiverParticipantId: "para",
     conversationKey: "conversation-1",
-    adapter: { ...TEST_ADAPTER },
+    adapter,
     requestId: "request-1",
     selectedApplicationId: "codex",
+    invocationDescriptor: validInvocationDescriptor({ adapter }),
     ...overrides,
   };
 }
@@ -611,7 +613,7 @@ test("WAL scan rejects a schema-valid reconciliation that does not exactly match
 
   await fs.appendFile(walPath, `${JSON.stringify({
     record_type: "conversation_reconciliation",
-    schema_version: 1,
+    schema_version: 2,
     reconciliation_id: "rid-manual-stale",
     conversation_key: notice.conversation_key,
     exchange_id: notice.exchange_id,
@@ -671,5 +673,172 @@ test("torn final JSON and malformed interior rows fail closed without transcript
   await assert.rejects(
     () => TranscriptStore.openWritable({ workspaceRoot: root, sessionId: "malformed" }),
     { code: "TRANSCRIPT_MALFORMED_ROW" },
+  );
+});
+
+test("v2 ledgers persist header-pinned v2 rows, copy invocation_descriptor, and enforce durable lane binding", async (t) => {
+  const root = await tempWorkspace(t);
+  const store = await TranscriptStore.openWritable({ workspaceRoot: root, sessionId: "v2-lane-binding" });
+  const header = await store.readHeader();
+  assert.equal(header.schema_version, 2);
+  assert.equal(header.schemas.header, "urn:science-facility:para-agent:schema:transcript-header:2");
+  assert.equal(header.schemas.exchange, "urn:science-facility:para-agent:schema:transcript-exchange:2");
+
+  const descriptor1 = validInvocationDescriptor();
+  const acceptance1 = await store.acceptExchange(acceptanceInput({
+    conversationKey: "codex:v2-lane-binding:0.0",
+    invocationDescriptor: descriptor1,
+  }));
+  assert.equal(acceptance1.schema_version, 2);
+  assert.deepEqual(acceptance1.invocation_descriptor, descriptor1);
+
+  const committed = await store.commitExchange(durableCompletedCommit(acceptance1));
+  assert.equal(committed.exchange.schema_version, 2);
+  assert.equal(committed.marker.schema_version, 2);
+  assert.deepEqual(committed.exchange.invocation_descriptor, descriptor1);
+  assert.deepEqual(committed.marker.invocation_descriptor, descriptor1);
+
+  // Per-operation narrowing (different effective_sha256, same session_sha256) is allowed on the same lane.
+  const narrowed = validInvocationDescriptor({
+    policy: {
+      session_sha256: descriptor1.policy.session_sha256,
+      effective_sha256: "c".repeat(64),
+    },
+  });
+  const acceptance2 = await store.acceptExchange(acceptanceInput({
+    conversationKey: "codex:v2-lane-binding:0.0",
+    requestId: "request-2",
+    invocationDescriptor: narrowed,
+  }));
+  assert.equal(acceptance2.invocation_descriptor.policy.effective_sha256, "c".repeat(64));
+
+  // Changing workspace working_directory_id or session_sha256 on the same lane rejects with CONVERSATION_BINDING_CONFLICT.
+  await assert.rejects(
+    () => store.acceptExchange(acceptanceInput({
+      conversationKey: "codex:v2-lane-binding:0.0",
+      requestId: "request-3",
+      invocationDescriptor: validInvocationDescriptor({
+        workspace: { id: "default", working_directory_id: "subdir" },
+      }),
+    })),
+    { code: "CONVERSATION_BINDING_CONFLICT" },
+  );
+  await assert.rejects(
+    () => store.acceptExchange(acceptanceInput({
+      conversationKey: "codex:v2-lane-binding:0.0",
+      requestId: "request-4",
+      invocationDescriptor: validInvocationDescriptor({
+        policy: {
+          session_sha256: "d".repeat(64),
+          effective_sha256: "d".repeat(64),
+        },
+      }),
+    })),
+    { code: "CONVERSATION_BINDING_CONFLICT" },
+  );
+  await store.close();
+});
+
+test("legacy v1 ledgers remain readable and recoverable in v1 dialect but reject new acceptance with TRANSCRIPT_UPGRADE_REQUIRED", async (t) => {
+  const root = await tempWorkspace(t);
+  const probe = new TranscriptStore({ workspaceRoot: root, sessionId: "legacy-v1" });
+  await fs.mkdir(probe.dirPath, { recursive: true });
+  const v1Header = {
+    record_type: "transcript_header",
+    schema_version: 1,
+    transcript_id: probe.transcriptId,
+    created_at: "2026-08-14T12:00:00.000Z",
+    schemas: {
+      header: "urn:science-facility:para-agent:schema:transcript-header:1",
+      exchange: "urn:science-facility:para-agent:schema:transcript-exchange:1",
+    },
+    producer: { name: "para-agent", version: "0.1.0" },
+    session: { session_id: "legacy-v1" },
+    workspace: { default_root: root, selection_policy: "primary_workspace" },
+    participants: [
+      { participant_id: "primary", role: "primary" },
+      { participant_id: "para", role: "para" },
+    ],
+  };
+  const v1Acceptance = {
+    record_type: "exchange_acceptance",
+    schema_version: 1,
+    exchange_id: "xid-legacy-1",
+    accepted_at: "2026-08-14T12:00:01.000Z",
+    prompt: {
+      text: "Legacy prompt",
+      sha256: "160b67d5f49e27e480a710545a1e9197d6558894c25e1835a14d12d78769a223",
+      bytes: 13,
+      record_id: "rec-legacy-1",
+    },
+    sender_participant_id: "primary",
+    receiver_participant_id: "para",
+    conversation_key: "codex:legacy-v1:0.0",
+    adapter: { ...TEST_ADAPTER },
+    writer: { writer_id: "old-writer", fence: "old-fence" },
+  };
+  // Compute exact sha256 for "Legacy prompt" via store helper.
+  const { sha256Utf8 } = await import("../src/schema-validation.js");
+  v1Acceptance.prompt.sha256 = sha256Utf8(v1Acceptance.prompt.text);
+  await fs.writeFile(probe.filePath, `${JSON.stringify(v1Header)}\n`, "utf8");
+  await fs.writeFile(probe.walPath, `${JSON.stringify(v1Acceptance)}\n`, "utf8");
+
+  // Writable open must recover the pending v1 acceptance in v1 dialect (not v2).
+  const store = await TranscriptStore.openWritable({ workspaceRoot: root, sessionId: "legacy-v1" });
+  const header = await store.readHeader();
+  assert.equal(header.schema_version, 1);
+  const recovered = await store.select({ kind: "exchange", exchangeId: "xid-legacy-1" });
+  assert.equal(recovered.schema_version, 1);
+  assert.equal(recovered.status, "interrupted");
+  assert.equal(recovered.invocation_descriptor, undefined);
+
+  // New acceptance on a v1 ledger must fail with TRANSCRIPT_UPGRADE_REQUIRED.
+  await assert.rejects(
+    () => store.acceptExchange(acceptanceInput()),
+    { code: "TRANSCRIPT_UPGRADE_REQUIRED" },
+  );
+
+  // Same-dialect v1 reconciliation remains permitted.
+  const [notice] = store.getRecoveryNotices();
+  assert.ok(notice);
+  const reconciled = await store.reconcileQuarantine({
+    conversationKey: notice.conversation_key,
+    exchangeId: notice.exchange_id,
+    expected: { reason: notice.reason, observedAt: notice.observed_at },
+    basis: { kind: "operator_attested_native_stop", evidenceRef: "operator:verified-v1-stop" },
+  });
+  assert.equal(reconciled.schema_version, 1);
+  await store.close();
+});
+
+test("cross-dialect rows under a v2 header fail closed", async (t) => {
+  const root = await tempWorkspace(t);
+  const store = await TranscriptStore.openWritable({ workspaceRoot: root, sessionId: "cross-dialect" });
+  const walPath = store.walPath;
+  await store.close();
+
+  const { sha256Utf8 } = await import("../src/schema-validation.js");
+  const v1Row = {
+    record_type: "exchange_acceptance",
+    schema_version: 1,
+    exchange_id: "xid-wrong-dialect",
+    accepted_at: "2026-08-14T12:00:01.000Z",
+    prompt: {
+      text: "Wrong dialect",
+      sha256: sha256Utf8("Wrong dialect"),
+      bytes: 13,
+      record_id: "rec-wrong-1",
+    },
+    sender_participant_id: "primary",
+    receiver_participant_id: "para",
+    conversation_key: "codex:cross-dialect:0.0",
+    adapter: { ...TEST_ADAPTER },
+    writer: { writer_id: "w1", fence: "f1" },
+  };
+  await fs.appendFile(walPath, `${JSON.stringify(v1Row)}\n`, "utf8");
+
+  await assert.rejects(
+    () => TranscriptStore.openReadOnly({ workspaceRoot: root, sessionId: "cross-dialect" }),
+    { code: "ACCEPTANCE_WAL_DIALECT_MISMATCH" },
   );
 });

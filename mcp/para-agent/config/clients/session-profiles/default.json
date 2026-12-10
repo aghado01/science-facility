@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "default",
+  "revision": "session-default-v1",
+  "workspace": "default",
+  "policy": {
+    "values": {
+      "access": "read",
+      "web": false,
+      "tools": [],
+      "sandbox": "read-only"
+    }
+  },
+  "environment": {
+    "entries": []
+  }
+}

@@ -1,0 +1,629 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:science-facility:para-agent:schema:transcript-exchange:2",
+  "title": "Para-Agent Terminal Mediated Exchange v2",
+  "description": "One v2 terminal projection of a durably accepted mediated turn, binding the safe invocation descriptor copied from acceptance.",
+  "type": "object",
+  "required": [
+    "record_type",
+    "schema_version",
+    "exchange_id",
+    "exchange_index",
+    "exchange_start",
+    "exchange_end",
+    "sender_participant_id",
+    "receiver_participant_id",
+    "adapter",
+    "invocation_descriptor",
+    "status",
+    "trace",
+    "delivery",
+    "records"
+  ],
+  "properties": {
+    "record_type": {
+      "const": "transcript_exchange"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "exchange_id": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "exchange_index": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonic terminal commit order within this transcript."
+    },
+    "exchange_start": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Durable acceptance time."
+    },
+    "exchange_end": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Terminal transcript commit observation time."
+    },
+    "request_id": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "sender_participant_id": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "receiver_participant_id": {
+      "$ref": "#/$defs/nonEmptyString"
+    },
+    "application": {
+      "$ref": "#/$defs/applicationObservation"
+    },
+    "adapter": {
+      "$ref": "#/$defs/adapterBinding"
+    },
+    "invocation_descriptor": {
+      "$ref": "#/$defs/invocationDescriptor"
+    },
+    "model": {
+      "$ref": "#/$defs/modelObservation"
+    },
+    "native": {
+      "$ref": "#/$defs/nativeBindings"
+    },
+    "status": {
+      "enum": ["completed", "failed", "interrupted", "timeout"]
+    },
+    "outcome": {
+      "$ref": "#/$defs/outcome"
+    },
+    "trace": {
+      "$ref": "#/$defs/traceState"
+    },
+    "delivery": {
+      "$ref": "#/$defs/deliveryState"
+    },
+    "records": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/promptRecord" },
+          { "$ref": "#/$defs/thinkingRecord" },
+          { "$ref": "#/$defs/toolCallRecord" },
+          { "$ref": "#/$defs/toolResultRecord" },
+          { "$ref": "#/$defs/responseRecord" }
+        ]
+      }
+    },
+    "extensions": {
+      "$ref": "#/$defs/extensions"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": { "const": "completed" }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": {
+          "trace": {
+            "type": "object",
+            "required": ["raw"],
+            "properties": { "raw": true }
+          },
+          "records": {
+            "type": "array",
+            "contains": {
+              "type": "object",
+              "required": ["_type", "phase"],
+              "properties": {
+                "_type": { "const": "response" },
+                "phase": { "const": "final" }
+              }
+            },
+            "minContains": 1,
+            "maxContains": 1
+          }
+        }
+      },
+      "else": {
+        "type": "object",
+        "required": ["outcome"],
+        "properties": { "outcome": true }
+      }
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.-]*$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "token": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:+-]{1,128}$"
+    },
+    "identityPair": {
+      "type": "object",
+      "required": ["id", "revision"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "revision": { "$ref": "#/$defs/nonEmptyString" }
+      },
+      "additionalProperties": false
+    },
+    "descriptorAdapterBinding": {
+      "type": "object",
+      "required": ["id", "version", "profile_id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "version": { "$ref": "#/$defs/nonEmptyString" },
+        "profile_id": { "$ref": "#/$defs/nonEmptyString" }
+      },
+      "additionalProperties": false
+    },
+    "readinessState": {
+      "enum": ["passed", "failed", "unknown", "not_applicable"]
+    },
+    "readinessEntryBase": {
+      "type": "object",
+      "required": ["state", "evidence_kind", "integration_revision"],
+      "properties": {
+        "state": { "$ref": "#/$defs/readinessState" },
+        "evidence_kind": { "$ref": "#/$defs/token" },
+        "integration_revision": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
+    "invocationDescriptor": {
+      "type": "object",
+      "required": [
+        "descriptor_version",
+        "integration",
+        "adapter",
+        "surface",
+        "mode",
+        "session_profile",
+        "workspace",
+        "policy",
+        "carrier",
+        "stdio",
+        "readiness"
+      ],
+      "properties": {
+        "descriptor_version": { "const": 1 },
+        "integration": { "$ref": "#/$defs/identityPair" },
+        "adapter": { "$ref": "#/$defs/descriptorAdapterBinding" },
+        "surface": { "$ref": "#/$defs/identifier" },
+        "mode": { "$ref": "#/$defs/identifier" },
+        "session_profile": { "$ref": "#/$defs/identityPair" },
+        "workspace": {
+          "type": "object",
+          "required": ["id", "working_directory_id"],
+          "properties": {
+            "id": { "$ref": "#/$defs/identifier" },
+            "working_directory_id": { "$ref": "#/$defs/identifier" }
+          },
+          "additionalProperties": false
+        },
+        "policy": {
+          "type": "object",
+          "required": ["session_sha256", "effective_sha256"],
+          "properties": {
+            "session_sha256": { "$ref": "#/$defs/sha256" },
+            "effective_sha256": { "$ref": "#/$defs/sha256" }
+          },
+          "additionalProperties": false
+        },
+        "carrier": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {
+            "kind": { "enum": ["stdin_utf8", "prompt_file"] }
+          },
+          "additionalProperties": false
+        },
+        "stdio": {
+          "type": "object",
+          "required": ["prompt", "semantic", "diagnostic"],
+          "properties": {
+            "prompt": { "enum": ["stdin", "file"] },
+            "semantic": { "enum": ["stdout", "stderr"] },
+            "diagnostic": { "enum": ["stdout", "stderr"] }
+          },
+          "additionalProperties": false
+        },
+        "readiness": {
+          "type": "object",
+          "required": [
+            "executable",
+            "version",
+            "configuration",
+            "authentication",
+            "capabilities",
+            "environment_sources",
+            "environment_exact",
+            "workspace",
+            "prompt_carrier",
+            "backend"
+          ],
+          "properties": {
+            "executable": {
+              "type": "object",
+              "allOf": [
+                { "$ref": "#/$defs/readinessEntryBase" },
+                { "type": "object", "properties": { "available": { "type": "boolean" } } }
+              ],
+              "unevaluatedProperties": false
+            },
+            "version": {
+              "type": "object",
+              "allOf": [
+                { "$ref": "#/$defs/readinessEntryBase" },
+                { "type": "object", "properties": { "version": { "$ref": "#/$defs/token" } } }
+              ],
+              "unevaluatedProperties": false
+            },
+            "configuration": {
+              "type": "object",
+              "allOf": [
+                { "$ref": "#/$defs/readinessEntryBase" },
+                { "type": "object", "properties": { "configured": { "type": "boolean" } } }
+              ],
+              "unevaluatedProperties": false
+            },
+            "authentication": {
+              "type": "object",
+              "allOf": [
+                { "$ref": "#/$defs/readinessEntryBase" },
+                { "type": "object", "properties": { "authenticated": { "type": "boolean" } } }
+              ],
+              "unevaluatedProperties": false
+            },
+            "capabilities": {
+              "type": "object",
+              "allOf": [
+                { "$ref": "#/$defs/readinessEntryBase" },
+                { "type": "object", "properties": { "capabilities": { "type": "array", "items": { "$ref": "#/$defs/token" } } } }
+              ],
+              "unevaluatedProperties": false
+            },
+            "environment_sources": {
+              "type": "object",
+              "allOf": [
+                { "$ref": "#/$defs/readinessEntryBase" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "required_count": { "type": "integer", "minimum": 0 },
+                    "resolved_count": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            },
+            "environment_exact": {
+              "type": "object",
+              "allOf": [
+                { "$ref": "#/$defs/readinessEntryBase" },
+                { "type": "object", "properties": { "exact": { "type": "boolean" } } }
+              ],
+              "unevaluatedProperties": false
+            },
+            "workspace": {
+              "type": "object",
+              "allOf": [
+                { "$ref": "#/$defs/readinessEntryBase" },
+                { "type": "object", "properties": { "working_directory_id": { "$ref": "#/$defs/token" } } }
+              ],
+              "unevaluatedProperties": false
+            },
+            "prompt_carrier": {
+              "type": "object",
+              "allOf": [
+                { "$ref": "#/$defs/readinessEntryBase" },
+                { "type": "object", "properties": { "kind": { "$ref": "#/$defs/token" } } }
+              ],
+              "unevaluatedProperties": false
+            },
+            "backend": {
+              "type": "object",
+              "allOf": [
+                { "$ref": "#/$defs/readinessEntryBase" },
+                { "type": "object", "properties": { "kind": { "$ref": "#/$defs/token" } } }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "adapterBinding": {
+      "type": "object",
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "version": { "$ref": "#/$defs/nonEmptyString" },
+        "profile_id": { "$ref": "#/$defs/nonEmptyString" }
+      },
+      "additionalProperties": false
+    },
+    "rawSourceReference": {
+      "type": "object",
+      "required": ["kind", "trace_ref"],
+      "properties": {
+        "kind": { "const": "receiver_native" },
+        "trace_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "frame_index": { "type": "integer", "minimum": 0 },
+        "byte_span": {
+          "type": "object",
+          "required": ["start", "length"],
+          "properties": {
+            "start": { "type": "integer", "minimum": 0 },
+            "length": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "native_event_id": { "$ref": "#/$defs/nonEmptyString" }
+      },
+      "oneOf": [
+        {
+          "required": ["frame_index"],
+          "properties": { "frame_index": true, "byte_span": false }
+        },
+        {
+          "required": ["byte_span"],
+          "properties": { "frame_index": false, "byte_span": true }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "applicationObservation": {
+      "type": "object",
+      "required": ["id", "source"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]*$" },
+        "version": { "$ref": "#/$defs/nonEmptyString" },
+        "display_name": { "$ref": "#/$defs/nonEmptyString" },
+        "source": { "$ref": "#/$defs/rawSourceReference" }
+      },
+      "additionalProperties": false
+    },
+    "modelObservation": {
+      "type": "object",
+      "required": ["id", "source"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "display_name": { "$ref": "#/$defs/nonEmptyString" },
+        "source": { "$ref": "#/$defs/rawSourceReference" }
+      },
+      "additionalProperties": false
+    },
+    "nativeIdentity": {
+      "type": "object",
+      "required": ["application_id", "adapter_id", "source"],
+      "properties": {
+        "application_id": { "$ref": "#/$defs/nonEmptyString" },
+        "adapter_id": { "$ref": "#/$defs/nonEmptyString" },
+        "conversation_id": { "$ref": "#/$defs/nonEmptyString" },
+        "turn_id": { "$ref": "#/$defs/nonEmptyString" },
+        "source": { "$ref": "#/$defs/rawSourceReference" }
+      },
+      "anyOf": [
+        { "required": ["conversation_id"], "properties": { "conversation_id": true } },
+        { "required": ["turn_id"], "properties": { "turn_id": true } }
+      ],
+      "additionalProperties": false
+    },
+    "nativeBindings": {
+      "type": "object",
+      "properties": {
+        "sender": { "$ref": "#/$defs/nativeIdentity" },
+        "receiver": { "$ref": "#/$defs/nativeIdentity" }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
+    "omission": {
+      "type": "object",
+      "required": ["code", "detail"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "detail": { "$ref": "#/$defs/nonEmptyString" },
+        "source_ref": { "$ref": "#/$defs/nonEmptyString" }
+      },
+      "additionalProperties": false
+    },
+    "rawTraceDescriptor": {
+      "type": "object",
+      "required": ["relative_ref", "sha256", "bytes", "format", "adapter"],
+      "properties": {
+        "relative_ref": { "$ref": "#/$defs/nonEmptyString" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "format": { "$ref": "#/$defs/nonEmptyString" },
+        "application_id": { "$ref": "#/$defs/nonEmptyString" },
+        "application_version": { "$ref": "#/$defs/nonEmptyString" },
+        "adapter": { "$ref": "#/$defs/adapterBinding" },
+        "frame_count": { "type": "integer", "minimum": 0 },
+        "malformed_frame_count": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "traceState": {
+      "type": "object",
+      "required": ["complete", "omissions"],
+      "properties": {
+        "complete": { "type": "boolean" },
+        "raw": { "$ref": "#/$defs/rawTraceDescriptor" },
+        "omissions": { "type": "array", "items": { "$ref": "#/$defs/omission" } }
+      },
+      "additionalProperties": false
+    },
+    "deliveryEvidence": {
+      "type": "object",
+      "required": ["stage", "observed_at", "evidence"],
+      "properties": {
+        "stage": {
+          "enum": ["rendered", "adapter_emitted", "host_acknowledged", "receiver_observed", "model_visible"]
+        },
+        "observed_at": { "type": "string", "format": "date-time" },
+        "evidence": {
+          "type": "object",
+          "required": ["kind", "ref"],
+          "properties": {
+            "kind": { "enum": ["mediation_observation", "adapter_receipt", "host_receipt", "native_event"] },
+            "ref": { "$ref": "#/$defs/nonEmptyString" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "deliveryState": {
+      "type": "object",
+      "required": ["events"],
+      "properties": {
+        "events": { "type": "array", "items": { "$ref": "#/$defs/deliveryEvidence" } }
+      },
+      "additionalProperties": false
+    },
+    "outcome": {
+      "type": "object",
+      "required": ["code", "retryable", "native_stop_confirmed"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "message": { "$ref": "#/$defs/nonEmptyString" },
+        "retryable": { "type": "boolean" },
+        "native_stop_confirmed": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "baseRecord": {
+      "type": "object",
+      "required": ["_type", "record_id", "observed_at"],
+      "properties": {
+        "_type": { "type": "string" },
+        "record_id": { "$ref": "#/$defs/nonEmptyString" },
+        "observed_at": { "type": "string", "format": "date-time" },
+        "native_timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "promptRecord": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/baseRecord" },
+        {
+          "type": "object",
+          "required": ["_type", "text", "content_sha256", "source"],
+          "properties": {
+            "_type": { "const": "prompt" },
+            "text": { "type": "string" },
+            "content_sha256": { "$ref": "#/$defs/sha256" },
+            "source": {
+              "type": "object",
+              "required": ["kind"],
+              "properties": {
+                "kind": { "const": "mediation_ingress" },
+                "request_id": { "$ref": "#/$defs/nonEmptyString" }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "thinkingRecord": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/baseRecord" },
+        {
+          "type": "object",
+          "required": ["_type", "text", "source"],
+          "properties": {
+            "_type": { "const": "thinking" },
+            "text": { "type": "string" },
+            "source": { "$ref": "#/$defs/rawSourceReference" }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "toolCallRecord": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/baseRecord" },
+        {
+          "type": "object",
+          "required": ["_type", "tool_name", "tool_use_id", "status", "input", "source"],
+          "properties": {
+            "_type": { "const": "tool_call" },
+            "tool_name": { "$ref": "#/$defs/nonEmptyString" },
+            "tool_kind": { "$ref": "#/$defs/nonEmptyString" },
+            "tool_use_id": { "$ref": "#/$defs/nonEmptyString" },
+            "status": { "enum": ["pending", "running", "completed", "failed", "cancelled"] },
+            "input": {},
+            "source": { "$ref": "#/$defs/rawSourceReference" }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "toolResultRecord": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/baseRecord" },
+        {
+          "type": "object",
+          "required": ["_type", "tool_use_id", "status", "result", "source"],
+          "properties": {
+            "_type": { "const": "tool_result" },
+            "tool_use_id": { "$ref": "#/$defs/nonEmptyString" },
+            "status": { "enum": ["completed", "failed", "cancelled"] },
+            "result": {},
+            "source": { "$ref": "#/$defs/rawSourceReference" }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "responseRecord": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/baseRecord" },
+        {
+          "type": "object",
+          "required": ["_type", "phase", "text", "content_sha256", "source"],
+          "properties": {
+            "_type": { "const": "response" },
+            "phase": { "enum": ["commentary", "partial", "final"] },
+            "text": { "type": "string" },
+            "content_sha256": { "$ref": "#/$defs/sha256" },
+            "source": { "$ref": "#/$defs/rawSourceReference" }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "extensions": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_.-]*$" },
+      "additionalProperties": true
+    }
+  }
+}

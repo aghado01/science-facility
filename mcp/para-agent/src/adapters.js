@@ -352,7 +352,6 @@ export class AdapterEngine {
     }
 
     return {
-      command: [...profile.transport.command],
       bytes,
       receipt: {
         stage: "rendered",

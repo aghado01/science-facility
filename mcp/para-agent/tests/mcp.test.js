@@ -13,6 +13,7 @@ import {
 import { MediatedTurnError } from "../src/mediated-turn.js";
 import { TranscriptStore } from "../src/transcript.js";
 import { memoryTransportPair } from "./support/memory-transport.js";
+import { validInvocationDescriptor } from "./support/fixtures.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.resolve(here, "../../para-agent");
@@ -85,6 +86,12 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
     assert.ok(!("stableMs" in tools.get("wait").inputSchema.properties));
     assert.ok("scope" in tools.get("kill").inputSchema.properties);
 
+    assert.ok("cwd" in tools.get("delegate").inputSchema.properties);
+    assert.ok("sessionProfile" in tools.get("delegate").inputSchema.properties);
+    for (const forbidden of ["executable", "argv", "env", "secret", "credentials"]) {
+      assert.ok(!(forbidden in tools.get("delegate").inputSchema.properties), `delegate must not expose ${forbidden}`);
+    }
+
     const completed = await client.callTool({
       name: "delegate",
       arguments: {
@@ -92,6 +99,8 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
         application: "claude",
         prompt: "exact λ 雪 prompt",
         timeoutMs: 30_000,
+        cwd: "subdir",
+        sessionProfile: "default",
       },
     });
     assert.notEqual(completed.isError, true);
@@ -100,6 +109,19 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
     assert.equal(completedPayload.receipt.exchange_id, "xid-completed");
     assert.equal(completedPayload.receipt.egress.stage, "constructed");
     assert.equal(calls[0].prompt, "exact λ 雪 prompt");
+    assert.equal(calls[0].cwd, "subdir");
+    assert.equal(calls[0].sessionProfile, "default");
+
+    for (const mixed of [
+      { name: "mix-cmd-app", command: ["echo"], application: "claude", sessionProfile: "default" },
+      { name: "mix-cmd-shell", command: ["echo"], shell: "nu" },
+      { name: "mix-app-only", application: "claude" },
+      { name: "mix-app-env", application: "claude", sessionProfile: "default", env: { FOO: "bar" } },
+    ]) {
+      const rejected = await client.callTool({ name: "spawn", arguments: mixed });
+      assert.equal(rejected.isError, true, `mixed spawn shape must reject: ${mixed.name}`);
+      assert.equal(parsedResult(rejected).error.code, "SPAWN_SHAPE_AMBIGUOUS");
+    }
 
     const failed = await client.callTool({
       name: "delegate",
@@ -196,14 +218,19 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
       sessionId: statusSession,
     });
     cleanupPaths.push(statusStore.filePath, statusStore.walPath, statusStore.lockPath);
+    const statusAdapter = { id: "status-test", version: "1", profile_id: "status-test-v1" };
     const acceptance = await statusStore.acceptExchange({
       prompt: "Status target prompt.",
       senderParticipantId: "primary",
       receiverParticipantId: "para",
       conversationKey: `claude:${statusHandle}`,
-      adapter: { id: "status-test", version: "1" },
+      adapter: statusAdapter,
       requestId: "status-target-request",
       selectedApplicationId: "claude",
+      invocationDescriptor: validInvocationDescriptor({
+        integration: { id: "claude", revision: "rev-1" },
+        adapter: statusAdapter,
+      }),
     });
     const exchangeEnd = new Date(Date.parse(acceptance.accepted_at) + 1000).toISOString();
     await statusStore.commitExchange({
@@ -228,9 +255,13 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
       senderParticipantId: "primary",
       receiverParticipantId: "para",
       conversationKey: `codex:${statusHandle}`,
-      adapter: { id: "status-test", version: "1" },
+      adapter: statusAdapter,
       requestId: "status-unrelated-request",
       selectedApplicationId: "codex",
+      invocationDescriptor: validInvocationDescriptor({
+        integration: { id: "codex", revision: "rev-1" },
+        adapter: statusAdapter,
+      }),
     });
     await statusStore.commitExchange({
       exchange_id: unrelated.exchange_id,

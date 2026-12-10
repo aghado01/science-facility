@@ -34,8 +34,7 @@
     "kind": "raw_stdin",
     "encoding": "utf-8",
     "framing": "eof",
-    "byte_preserving": true,
-    "command": ["fake-client"]
+    "byte_preserving": true
   },
   "native_events": {
     "format": "jsonl",

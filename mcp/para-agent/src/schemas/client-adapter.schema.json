@@ -246,32 +246,25 @@
       },
       "additionalProperties": false
     },
-    "command": {
-      "type": "array",
-      "items": { "type": "string" },
-      "minItems": 1
-    },
     "rawStdinTransport": {
       "type": "object",
-      "required": ["kind", "encoding", "framing", "byte_preserving", "command"],
+      "required": ["kind", "encoding", "framing", "byte_preserving"],
       "properties": {
         "kind": { "const": "raw_stdin" },
         "encoding": { "const": "utf-8" },
         "framing": { "const": "eof" },
-        "byte_preserving": { "const": true },
-        "command": { "$ref": "#/$defs/command" }
+        "byte_preserving": { "const": true }
       },
       "additionalProperties": false
     },
     "jsonlStdinTransport": {
       "type": "object",
-      "required": ["kind", "encoding", "framing", "byte_preserving", "command"],
+      "required": ["kind", "encoding", "framing", "byte_preserving"],
       "properties": {
         "kind": { "const": "jsonl_stdin" },
         "encoding": { "const": "utf-8" },
         "framing": { "const": "json_lines" },
-        "byte_preserving": { "const": true },
-        "command": { "$ref": "#/$defs/command" }
+        "byte_preserving": { "const": true }
       },
       "additionalProperties": false
     },

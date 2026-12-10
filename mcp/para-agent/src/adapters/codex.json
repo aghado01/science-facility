@@ -41,17 +41,7 @@
     "kind": "raw_stdin",
     "encoding": "utf-8",
     "framing": "eof",
-    "byte_preserving": true,
-    "command": [
-      "codex",
-      "exec",
-      "-",
-      "--json",
-      "--sandbox",
-      "read-only",
-      "--ephemeral",
-      "--ignore-rules"
-    ]
+    "byte_preserving": true
   },
   "native_events": {
     "format": "jsonl",

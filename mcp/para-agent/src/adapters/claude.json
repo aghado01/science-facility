@@ -35,20 +35,7 @@
     "kind": "raw_stdin",
     "encoding": "utf-8",
     "framing": "eof",
-    "byte_preserving": true,
-    "command": [
-      "claude",
-      "-p",
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--permission-mode",
-      "plan",
-      "--tools",
-      "",
-      "--no-session-persistence",
-      "--safe-mode"
-    ]
+    "byte_preserving": true
   },
   "native_events": {
     "format": "jsonl",

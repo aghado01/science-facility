@@ -154,3 +154,45 @@ test("rejects ill-formed Unicode rather than changing prompt bytes", async (t) =
     /well-formed Unicode/,
   );
 });
+
+test("runPlan executes a finalized plan with verbatim environment and no ambient process.env merge", async (t) => {
+  const client = new ProcessNativeClient();
+  t.after(() => client.close());
+  const sentinelKey = `PARA_AMBIENT_LEAK_${process.pid}_${Date.now()}`;
+  process.env[sentinelKey] = "ambient-secret-must-not-leak";
+  t.after(() => {
+    delete process.env[sentinelKey];
+  });
+
+  const payload = Buffer.from("plan-stdin-payload", "utf8");
+  const plan = {
+    plan_version: 1,
+    exchange_id: "xid-plan-env-test",
+    executable: process.execPath,
+    argv: [
+      "-e",
+      `const fs = require("node:fs"); const stdin = fs.readFileSync(0, "utf8"); process.stdout.write(JSON.stringify({ stdin, hasSentinel: Object.hasOwn(process.env, ${JSON.stringify(sentinelKey)}), explicit: process.env.PARA_EXPLICIT ?? null }));`,
+    ],
+    cwd: process.cwd(),
+    environment: {
+      ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
+      ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
+      PARA_EXPLICIT: "verbatim-only",
+    },
+    backend: { kind: "process" },
+    stdio: { prompt: "stdin", semantic: "stdout", diagnostic: "stderr" },
+    prompt: {
+      kind: "stdin_utf8",
+      bytes: payload.length,
+      sha256: "a".repeat(64),
+      readBytes: () => Buffer.from(payload),
+    },
+  };
+
+  const result = await client.runPlan(plan);
+  assert.equal(result.ok, true);
+  const parsed = JSON.parse(result.stdout.toString("utf8"));
+  assert.equal(parsed.stdin, "plan-stdin-payload");
+  assert.equal(parsed.hasSentinel, false, "ambient process.env must never be merged into plan.environment");
+  assert.equal(parsed.explicit, "verbatim-only");
+});

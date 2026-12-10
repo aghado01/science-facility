@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Ajv2020, addFormats } from "./deps.js";
 
 import { AMBIGUOUS_COMMIT_QUARANTINE_REASON } from "./quarantine-contract.js";
+import { assertReadinessDescriptor } from "./client-integration/readiness.js";
 
 const SCHEMA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "schemas");
 
@@ -15,6 +16,8 @@ function loadSchema(name) {
 
 export const transcriptHeaderSchema = loadSchema("transcript-header.schema.json");
 export const transcriptExchangeSchema = loadSchema("transcript-exchange.schema.json");
+export const transcriptHeaderV2Schema = loadSchema("transcript-header-v2.schema.json");
+export const transcriptExchangeV2Schema = loadSchema("transcript-exchange-v2.schema.json");
 
 const nonEmptyString = { type: "string", minLength: 1 };
 const adapterBinding = {
@@ -172,6 +175,150 @@ export const acceptanceWalSchema = {
   ],
 };
 
+const invocationDescriptorRef = {
+  $ref: "urn:science-facility:para-agent:schema:transcript-exchange:2#/$defs/invocationDescriptor",
+};
+
+/** Internal persisted contract for the v2 acceptance WAL paired with a v2 transcript. */
+export const acceptanceWalV2Schema = {
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  $id: "urn:science-facility:para-agent:schema:acceptance-wal:2",
+  title: "Para-Agent Exchange Acceptance WAL Row v2",
+  oneOf: [
+    {
+      type: "object",
+      required: [
+        "record_type",
+        "schema_version",
+        "exchange_id",
+        "accepted_at",
+        "selected_application_id",
+        "prompt",
+        "sender_participant_id",
+        "receiver_participant_id",
+        "conversation_key",
+        "adapter",
+        "invocation_descriptor",
+        "writer",
+      ],
+      properties: {
+        record_type: { const: "exchange_acceptance" },
+        schema_version: { const: 2 },
+        exchange_id: nonEmptyString,
+        accepted_at: { type: "string", format: "date-time" },
+        request_id: nonEmptyString,
+        idempotency_key: nonEmptyString,
+        selected_application_id: nonEmptyString,
+        prompt: {
+          type: "object",
+          required: ["text", "sha256", "bytes", "record_id"],
+          properties: {
+            text: { type: "string" },
+            sha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
+            bytes: { type: "integer", minimum: 0 },
+            record_id: nonEmptyString,
+          },
+          additionalProperties: false,
+        },
+        sender_participant_id: nonEmptyString,
+        receiver_participant_id: nonEmptyString,
+        conversation_key: nonEmptyString,
+        adapter: adapterBinding,
+        invocation_descriptor: invocationDescriptorRef,
+        writer: writerEvidence,
+      },
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      required: [
+        "record_type",
+        "schema_version",
+        "exchange_id",
+        "exchange_index",
+        "terminal_status",
+        "terminal_at",
+        "exchange_sha256",
+        "invocation_descriptor",
+        "writer",
+      ],
+      properties: {
+        record_type: { const: "exchange_terminal_marker" },
+        schema_version: { const: 2 },
+        exchange_id: nonEmptyString,
+        exchange_index: { type: "integer", minimum: 0 },
+        terminal_status: { enum: ["completed", "failed", "interrupted", "timeout"] },
+        terminal_at: { type: "string", format: "date-time" },
+        exchange_sha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        invocation_descriptor: invocationDescriptorRef,
+        recovery: {
+          type: "object",
+          required: ["kind", "observed_at", "quarantine_reason"],
+          properties: {
+            kind: { const: "missing_terminal_marker_repaired" },
+            observed_at: { type: "string", format: "date-time" },
+            quarantine_reason: { const: AMBIGUOUS_COMMIT_QUARANTINE_REASON },
+          },
+          additionalProperties: false,
+        },
+        writer: writerEvidence,
+      },
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      required: [
+        "record_type",
+        "schema_version",
+        "reconciliation_id",
+        "conversation_key",
+        "exchange_id",
+        "expected",
+        "basis",
+        "reconciled_at",
+        "authority",
+        "writer",
+      ],
+      properties: {
+        record_type: { const: "conversation_reconciliation" },
+        schema_version: { const: 2 },
+        reconciliation_id: nonEmptyString,
+        conversation_key: nonEmptyString,
+        exchange_id: nonEmptyString,
+        expected: {
+          type: "object",
+          required: ["reason", "observed_at"],
+          properties: {
+            reason: nonEmptyString,
+            observed_at: { type: "string", format: "date-time" },
+          },
+          additionalProperties: false,
+        },
+        basis: {
+          type: "object",
+          required: ["kind", "evidence_ref"],
+          properties: {
+            kind: { enum: ["terminal_commit_verified", "operator_attested_native_stop"] },
+            evidence_ref: nonEmptyString,
+          },
+          additionalProperties: false,
+        },
+        reconciled_at: { type: "string", format: "date-time" },
+        authority: {
+          type: "object",
+          required: ["kind"],
+          properties: {
+            kind: { const: "local_operator" },
+          },
+          additionalProperties: false,
+        },
+        writer: writerEvidence,
+      },
+      additionalProperties: false,
+    },
+  ],
+};
+
 const ajv = new Ajv2020({
   allErrors: true,
   strict: true,
@@ -182,6 +329,13 @@ addFormats(ajv);
 export const validateHeaderSchema = ajv.compile(transcriptHeaderSchema);
 export const validateExchangeSchema = ajv.compile(transcriptExchangeSchema);
 export const validateAcceptanceWalSchema = ajv.compile(acceptanceWalSchema);
+export const validateHeaderV2Schema = ajv.compile(transcriptHeaderV2Schema);
+export const validateExchangeV2Schema = ajv.compile(transcriptExchangeV2Schema);
+export const validateAcceptanceWalV2Schema = ajv.compile(acceptanceWalV2Schema);
+export const validateInvocationDescriptorSchema = ajv.compile({
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  $ref: "urn:science-facility:para-agent:schema:transcript-exchange:2#/$defs/invocationDescriptor",
+});
 
 export class PersistedValidationError extends Error {
   constructor(code, message, details = undefined) {
@@ -255,8 +409,27 @@ export function describeRawTrace({
   return descriptor;
 }
 
+export function assertInvocationDescriptor(descriptor) {
+  assertSchema(validateInvocationDescriptorSchema, descriptor, "invocation_descriptor");
+  try {
+    assertReadinessDescriptor(descriptor.readiness, descriptor.integration.revision);
+  } catch (error) {
+    throw new PersistedValidationError(
+      "INVOCATION_DESCRIPTOR_SCHEMA_INVALID",
+      "invocation_descriptor readiness does not satisfy the closed readiness contract",
+      { cause: error?.code ?? error?.message },
+    );
+  }
+  return descriptor;
+}
+
 export function assertHeader(header) {
-  assertSchema(validateHeaderSchema, header, "header");
+  const version = header?.schema_version;
+  if (version === 2) {
+    assertSchema(validateHeaderV2Schema, header, "header");
+  } else {
+    assertSchema(validateHeaderSchema, header, "header");
+  }
   const participantIds = header.participants.map((participant) => participant.participant_id);
   if (new Set(participantIds).size !== participantIds.length) {
     throw new PersistedValidationError("HEADER_PARTICIPANT_DUPLICATE", "participant_id values must be unique");
@@ -296,7 +469,19 @@ const DELIVERY_ORDER = new Map([
 ]);
 
 export function assertExchange(exchange, header = undefined) {
-  assertSchema(validateExchangeSchema, exchange, "exchange");
+  if (header && exchange?.schema_version !== header.schema_version) {
+    throw new PersistedValidationError(
+      "EXCHANGE_DIALECT_MISMATCH",
+      `exchange dialect '${exchange?.schema_version}' does not match header dialect '${header.schema_version}'`,
+    );
+  }
+  const version = exchange?.schema_version;
+  if (version === 2) {
+    assertSchema(validateExchangeV2Schema, exchange, "exchange");
+    assertInvocationDescriptor(exchange.invocation_descriptor);
+  } else {
+    assertSchema(validateExchangeSchema, exchange, "exchange");
+  }
 
   const started = Date.parse(exchange.exchange_start);
   const ended = Date.parse(exchange.exchange_end);
@@ -430,8 +615,22 @@ export function assertExchange(exchange, header = undefined) {
   return exchange;
 }
 
-export function assertAcceptanceWalRow(row) {
-  assertSchema(validateAcceptanceWalSchema, row, "acceptance_wal");
+export function assertAcceptanceWalRow(row, expectedDialect = undefined) {
+  if (expectedDialect !== undefined && row?.schema_version !== expectedDialect) {
+    throw new PersistedValidationError(
+      "ACCEPTANCE_WAL_DIALECT_MISMATCH",
+      `acceptance WAL row dialect '${row?.schema_version}' does not match ledger dialect '${expectedDialect}'`,
+    );
+  }
+  const version = row?.schema_version;
+  if (version === 2) {
+    assertSchema(validateAcceptanceWalV2Schema, row, "acceptance_wal");
+    if (row.record_type === "exchange_acceptance" || row.record_type === "exchange_terminal_marker") {
+      assertInvocationDescriptor(row.invocation_descriptor);
+    }
+  } else {
+    assertSchema(validateAcceptanceWalSchema, row, "acceptance_wal");
+  }
   if (row.record_type === "exchange_acceptance") {
     if (sha256Utf8(row.prompt.text) !== row.prompt.sha256) {
       throw new PersistedValidationError("ACCEPTANCE_PROMPT_DIGEST", "acceptance prompt digest does not match exact UTF-8 content");

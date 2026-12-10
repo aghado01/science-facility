@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "id": "codex",
+  "revision": "codex-int-v1",
+  "application_id": "codex",
+  "adapter": {
+    "id": "para-agent.codex",
+    "version": "1.0.0",
+    "profile_id": "codex/0.147.0"
+  },
+  "executable": {
+    "id": "codex-cli"
+  },
+  "default_selection": {
+    "surface": "delegate",
+    "mode": "headless"
+  },
+  "surfaces": {
+    "delegate": {
+      "modes": {
+        "headless": {
+          "backend": "process",
+          "fixed_args": [
+            "exec",
+            "-",
+            "--json",
+            "--sandbox",
+            "read-only",
+            "--ephemeral",
+            "--ignore-rules"
+          ],
+          "carrier": { "kind": "stdin_utf8" },
+          "stdio": {
+            "prompt": "stdin",
+            "semantic": "stdout",
+            "diagnostic": "stderr"
+          },
+          "readiness": {
+            "required": [
+              "executable",
+              "version",
+              "environment_exact",
+              "workspace",
+              "prompt_carrier",
+              "backend"
+            ],
+            "probes": [
+              {
+                "id": "version",
+                "dimension": "version",
+                "kind": "command",
+                "fixed_args": ["--version"],
+                "timeout_ms": 5000,
+                "max_output_bytes": 4096,
+                "parser": { "kind": "utf8_text", "success_exit_codes": [0] },
+                "safe_facts": ["version"]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "policy": {
+    "dimensions": {
+      "access": { "kind": "ordered", "values": ["none", "read", "write"] },
+      "web": { "kind": "boolean", "narrower": false },
+      "tools": { "kind": "set", "universe": ["read", "edit", "shell"] },
+      "sandbox": {
+        "kind": "partial_order",
+        "values": ["isolated", "read-only", "workspace-write"],
+        "narrower_or_equal": [
+          ["isolated", "isolated"],
+          ["isolated", "read-only"],
+          ["isolated", "workspace-write"],
+          ["read-only", "read-only"],
+          ["workspace-write", "workspace-write"]
+        ]
+      }
+    },
+    "ceiling": {
+      "access": "read",
+      "web": false,
+      "tools": [],
+      "sandbox": "read-only"
+    },
+    "defaults": {
+      "access": "read",
+      "web": false,
+      "tools": [],
+      "sandbox": "read-only"
+    }
+  },
+  "environment": {
+    "variables": [
+      { "name": "PATH", "required": true, "secret": false },
+      { "name": "PATHEXT", "required": false, "secret": false },
+      { "name": "SYSTEMROOT", "required": false, "secret": false },
+      { "name": "COMSPEC", "required": false, "secret": false },
+      { "name": "TEMP", "required": false, "secret": false },
+      { "name": "TMP", "required": false, "secret": false },
+      { "name": "USERPROFILE", "required": false, "secret": false },
+      { "name": "APPDATA", "required": false, "secret": false },
+      { "name": "LOCALAPPDATA", "required": false, "secret": false },
+      { "name": "HOME", "required": false, "secret": false }
+    ],
+    "entries": [
+      { "name": "PATH", "kind": "inherit" }
+    ]
+  }
+}

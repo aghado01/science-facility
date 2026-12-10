@@ -259,7 +259,7 @@ test("CLAUDE-2.1.226-CONFORMANCE: stdin, live model, terminal result, and omissi
     conversationKey: "process:claude-probe",
   });
   assert.deepEqual(rendered.bytes, Buffer.from(metadata.stdin_prompt, "utf8"));
-  assert.ok(!rendered.command.includes(metadata.stdin_prompt), "prompt must not enter argv");
+  assert.equal(rendered.command, undefined, "adapters must not own command authority");
 
   const rows = await jsonLines(path.join(FIXTURES, "claude", "2.1.226", "stdout.reduced.jsonl"));
   const projections = rows.map(({ event }, frameIndex) => engine.projectEvent("claude", event, {
@@ -305,7 +305,7 @@ test("CODEX-0.147.0-CONFORMANCE: terminal stream resolves without invented model
     conversationKey: "process:codex-probe",
   });
   assert.deepEqual(rendered.bytes, Buffer.from(prompt, "utf8"));
-  assert.ok(!rendered.command.includes(prompt));
+  assert.equal(rendered.command, undefined, "adapters must not own command authority");
 
   const rows = await jsonLines(path.join(FIXTURES, "codex", "0.147.0", "stdout.jsonl"));
   const projections = rows.map(({ event }, frameIndex) => engine.projectEvent("codex", event, {

@@ -9,6 +9,8 @@ import { ExchangeAssembler } from "../src/assembler.js";
 import { ConversationGate } from "../src/conversation-gate.js";
 import { MediatedTurnError, MediatedTurnService } from "../src/mediated-turn.js";
 import { assertExchange } from "../src/schema-validation.js";
+import { ClientConfigProvider, ClientRegistry } from "../src/client-integration/index.js";
+import { createLocalHostBinding } from "../src/client-integration/default-config.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fakeAdapterDir = path.join(here, "fixtures", "adapters", "fake", "1.0.0", "profile");
@@ -24,6 +26,98 @@ async function adapterEngine() {
   return new AdapterEngine({ adaptersDir: fakeAdapterDir, schemaPath: DEFAULT_ADAPTER_SCHEMA }).init();
 }
 
+async function fakeRegistry(engine) {
+  const provider = new ClientConfigProvider();
+  const integration = {
+    schema_version: 1,
+    id: "fake-native",
+    revision: "fake-native-int-v1",
+    application_id: "fake-native",
+    adapter: {
+      id: "para-agent.fake-native",
+      version: "1.0.0",
+      profile_id: "fake-native/1.0.0-fixture",
+    },
+    executable: { id: "fake-native-cli" },
+    default_selection: { surface: "delegate", mode: "headless" },
+    surfaces: {
+      delegate: {
+        modes: {
+          headless: {
+            backend: "process",
+            fixed_args: ["--jsonl"],
+            carrier: { kind: "stdin_utf8" },
+            stdio: { prompt: "stdin", semantic: "stdout", diagnostic: "stderr" },
+            readiness: {
+              required: ["executable", "version", "environment_exact", "workspace", "prompt_carrier", "backend"],
+              probes: [],
+            },
+          },
+        },
+      },
+    },
+    policy: {
+      dimensions: {
+        access: { kind: "ordered", values: ["none", "read", "write"] },
+        web: { kind: "boolean", narrower: false },
+        tools: { kind: "set", universe: ["read", "edit", "shell"] },
+        sandbox: {
+          kind: "partial_order",
+          values: ["isolated", "read-only", "workspace-write"],
+          narrower_or_equal: [
+            ["isolated", "isolated"],
+            ["isolated", "read-only"],
+            ["isolated", "workspace-write"],
+            ["read-only", "read-only"],
+            ["workspace-write", "workspace-write"],
+          ],
+        },
+      },
+      ceiling: { access: "read", web: false, tools: [], sandbox: "read-only" },
+      defaults: { access: "read", web: false, tools: [], sandbox: "read-only" },
+    },
+    environment: {
+      variables: [{ name: "PATH", required: true, secret: false }],
+      entries: [{ name: "PATH", kind: "inherit" }],
+    },
+  };
+  const hostBinding = createLocalHostBinding({
+    integrationId: "fake-native",
+    integrationRevision: "fake-native-int-v1",
+    executablePath: process.platform === "win32" ? "D:\\fake-native\\fake-native.exe" : "/usr/local/bin/fake-native",
+    workspaceRoot: process.cwd(),
+  });
+  const sessionProfile = {
+    schema_version: 1,
+    id: "default",
+    revision: "fake-session-v1",
+    workspace: "default",
+    policy: { values: { access: "read", web: false, tools: [], sandbox: "read-only" } },
+    environment: { entries: [] },
+  };
+  const snapshot = await provider.replace({
+    integrations: [integration],
+    hostBindings: [hostBinding],
+    sessionProfiles: [sessionProfile],
+  });
+  return new ClientRegistry(snapshot, { adapterProfiles: engine.listProfiles() });
+}
+
+function syntheticReadinessFor(integrationRevision, version, workingDirectoryId) {
+  return {
+    executable: { state: "passed", evidence_kind: "host_binding", integration_revision: integrationRevision, available: true },
+    version: { state: "passed", evidence_kind: "cli_probe", integration_revision: integrationRevision, version },
+    configuration: { state: "not_applicable", evidence_kind: "profile_declaration", integration_revision: integrationRevision },
+    authentication: { state: "unknown", evidence_kind: "profile_declaration", integration_revision: integrationRevision },
+    capabilities: { state: "not_applicable", evidence_kind: "profile_declaration", integration_revision: integrationRevision },
+    environment_sources: { state: "passed", evidence_kind: "environment_compiler", integration_revision: integrationRevision, required_count: 0, resolved_count: 0 },
+    environment_exact: { state: "passed", evidence_kind: "environment_compiler", integration_revision: integrationRevision, exact: true },
+    workspace: { state: "passed", evidence_kind: "workspace_resolver", integration_revision: integrationRevision, working_directory_id: workingDirectoryId },
+    prompt_carrier: { state: "passed", evidence_kind: "carrier_check", integration_revision: integrationRevision, kind: "stdin_utf8" },
+    backend: { state: "passed", evidence_kind: "backend_check", integration_revision: integrationRevision, kind: "process" },
+  };
+}
+
 class MemoryStore {
   constructor() {
     this.accepted = [];
@@ -37,7 +131,7 @@ class MemoryStore {
     const exchangeId = `xid-${this.accepted.length}`;
     const acceptance = {
       record_type: "exchange_acceptance",
-      schema_version: 1,
+      schema_version: 2,
       exchange_id: exchangeId,
       accepted_at: "2026-08-14T02:00:00.000Z",
       ...(input.requestId ? { request_id: input.requestId } : {}),
@@ -46,6 +140,7 @@ class MemoryStore {
       conversation_key: input.conversationKey,
       adapter: structuredClone(input.adapter),
       selected_application_id: input.selectedApplicationId,
+      invocation_descriptor: structuredClone(input.invocationDescriptor),
       prompt: {
         text: input.prompt,
         sha256: digest(Buffer.from(input.prompt, "utf8")),
@@ -66,13 +161,14 @@ class MemoryStore {
     const acceptance = this.acceptanceRows.get(payload.exchange_id);
     const exchange = {
       record_type: "transcript_exchange",
-      schema_version: 1,
+      schema_version: 2,
       exchange_index: this.committed.length - 1,
       exchange_start: "2026-08-14T02:00:00.000Z",
       ...(acceptance.request_id ? { request_id: acceptance.request_id } : {}),
       sender_participant_id: acceptance.sender_participant_id,
       receiver_participant_id: acceptance.receiver_participant_id,
       adapter: structuredClone(acceptance.adapter),
+      invocation_descriptor: structuredClone(acceptance.invocation_descriptor),
       ...structuredClone(payload),
       records: [
         {
@@ -89,12 +185,13 @@ class MemoryStore {
     assertExchange(exchange);
     const marker = {
       record_type: "exchange_terminal_marker",
-      schema_version: 1,
+      schema_version: 2,
       exchange_id: exchange.exchange_id,
       exchange_index: exchange.exchange_index,
       terminal_status: exchange.status,
       terminal_at: new Date(Date.parse(exchange.exchange_end) + 1).toISOString(),
       exchange_sha256: digest(Buffer.from(JSON.stringify(exchange), "utf8")),
+      invocation_descriptor: structuredClone(acceptance.invocation_descriptor),
       writer: { writer_id: "memory-writer", fence: "memory-fence" },
     };
     this.markers.push(structuredClone(marker));
@@ -216,11 +313,23 @@ class ScenarioNativeClient {
     this.calls = [];
   }
 
-  async run(call) {
+  async runPlan(plan, options = {}) {
+    const prompt = plan.prompt.kind === "stdin_utf8"
+      ? plan.prompt.readBytes().toString("utf8")
+      : "";
+    const call = {
+      executable: plan.executable,
+      args: [...plan.argv],
+      cwd: plan.cwd,
+      env: { ...plan.environment },
+      prompt,
+      plan,
+      ...options,
+    };
     this.calls.push(call);
     const result = await this.handler(call);
     if (result.prompt?.writeCompleted) {
-      result.prompt.bytes ??= Buffer.byteLength(call.prompt, "utf8");
+      result.prompt.bytes ??= plan.prompt.bytes;
       result.prompt.writeCompletedAt ??= "2026-08-14T02:00:00.000Z";
     }
     return result;
@@ -243,14 +352,19 @@ async function harness(handler, {
   gate = new ConversationGate(),
   assembler = new ExchangeAssembler(),
   clock = testClock(),
+  preflightVersion = "1.0.0-fixture",
+  readinessEvaluator = null,
 } = {}) {
   const store = new MemoryStore();
   const sinks = [];
   const nativeClient = new ScenarioNativeClient(handler);
   let factoryCalls = 0;
   let storeCalls = 0;
+  const engine = await adapterEngine();
+  const clientRegistry = await fakeRegistry(engine);
   const service = new MediatedTurnService({
-    adapterEngine: await adapterEngine(),
+    adapterEngine: engine,
+    clientRegistry,
     storeForHandle: async () => {
       storeCalls++;
       return store;
@@ -259,6 +373,13 @@ async function harness(handler, {
     assembler,
     gate,
     clock,
+    parentEnvironment: () => ({ PATH: process.env.PATH ?? "C:\\Windows\\System32" }),
+    inspectReparse: () => "passed",
+    readinessEvaluator: readinessEvaluator ?? (async ({ resolved, staticEvidence }) => syntheticReadinessFor(
+      resolved.integration.revision,
+      preflightVersion,
+      staticEvidence.workspace.facts.working_directory_id,
+    )),
     traceSinkFactory: async ({ exchangeId, adapter }) => {
       factoryCalls++;
       const sink = new MemoryTraceSink({ exchangeId, adapter });
@@ -491,7 +612,7 @@ test("preflight failures create no acceptance, trace, or native invocation", asy
     application: "not-registered",
     prompt: "work",
   }));
-  assert.equal(error.code, "ADAPTER_UNKNOWN");
+  assert.equal(error.code, "CLIENT_UNKNOWN");
   assert.equal(h.store.accepted.length, 0);
   assert.equal(h.factoryCalls(), 0);
   assert.equal(h.nativeClient.calls.length, 0);
@@ -743,4 +864,52 @@ test("unconfirmed native stop quarantines exactly that application-handle lane",
   const second = await errorOf(h.service.delegate(request));
   assert.equal(second.code, "CONVERSATION_QUARANTINED");
   assert.equal(h.store.accepted.length, 1);
+});
+
+test("P17: preflight vs receiver-native application version disagreement fails the accepted turn with NATIVE_APPLICATION_VERSION_MISMATCH", async () => {
+  const gate = new ConversationGate();
+  const h = await harness(
+    async (call) => {
+      const delivery = JSON.parse(call.prompt);
+      const raw = emitJsonl(call, completedEvents(delivery));
+      return transportResult("completed", raw);
+    },
+    { gate, preflightVersion: "2.0.0-preflight" },
+  );
+
+  const error = await errorOf(h.service.delegate({
+    handle: "agent-p17:0.0",
+    application: "fake-native",
+    prompt: "version check",
+  }));
+  assert.equal(error.code, "NATIVE_APPLICATION_VERSION_MISMATCH");
+  assert.equal(error.receipt?.status, "failed");
+  assert.equal(h.store.accepted.length, 1);
+  assert.equal(h.store.committed.length, 1);
+  assert.equal(h.store.committed[0].outcome.code, "NATIVE_APPLICATION_VERSION_MISMATCH");
+  assert.equal(gate.status("fake-native:agent-p17:0.0").quarantined, null);
+});
+
+test("readiness failure rejects before acceptance and releases the conversation gate", async () => {
+  const gate = new ConversationGate();
+  const { ClientIntegrationError } = await import("../src/client-integration/errors.js");
+  const h = await harness(
+    async () => assert.fail("native client must not run"),
+    {
+      gate,
+      readinessEvaluator: async () => {
+        throw new ClientIntegrationError("READINESS_VERSION_UNSUPPORTED");
+      },
+    },
+  );
+
+  const error = await errorOf(h.service.delegate({
+    handle: "agent-readiness-fail:0.0",
+    application: "fake-native",
+    prompt: "should not accept",
+  }));
+  assert.equal(error.code, "READINESS_VERSION_UNSUPPORTED");
+  assert.equal(h.store.accepted.length, 0);
+  assert.equal(h.nativeClient.calls.length, 0);
+  assert.equal(gate.status("fake-native:agent-readiness-fail:0.0").active, false);
 });

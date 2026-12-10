@@ -6,6 +6,19 @@ import { ConversationGate } from "./conversation-gate.js";
 import { AMBIGUOUS_COMMIT_QUARANTINE_REASON } from "./quarantine-contract.js";
 import { isWellFormedUnicode } from "./identity.js";
 import { deriveConversationKey } from "./quarantine-reconciliation.js";
+import {
+  cleanupPromptCarrier,
+  compileClientEnvironment,
+  compileClientPolicy,
+  compileInvocationRecipe,
+  finalizeInvocationDescriptor,
+  finalizeInvocationPlan,
+  materializePromptCarrier,
+  preparePromptCarrier,
+  resolveWorkspace,
+  runReadiness,
+} from "./client-integration/index.js";
+import { createProcessProbeExecutor } from "./client-integration/probe-executor.ts";
 
 const UTF8_FATAL = new TextDecoder("utf-8", { fatal: true });
 const REQUEST_KEYS = new Set([
@@ -15,6 +28,8 @@ const REQUEST_KEYS = new Set([
   "timeoutMs",
   "signal",
   "requestId",
+  "cwd",
+  "sessionProfile",
 ]);
 
 export class MediatedTurnError extends Error {
@@ -77,6 +92,10 @@ function validateRequest(request) {
     throw new MediatedTurnError("DELEGATE_INVALID_REQUEST", "timeoutMs must be a positive safe integer");
   }
   if (request.requestId !== undefined) nonEmpty(request.requestId, "requestId");
+  if (request.cwd !== undefined && (typeof request.cwd !== "string" || !isWellFormedUnicode(request.cwd))) {
+    throw new MediatedTurnError("DELEGATE_INVALID_REQUEST", "cwd must be a well-formed Unicode string when supplied");
+  }
+  if (request.sessionProfile !== undefined) nonEmpty(request.sessionProfile, "sessionProfile");
   if (request.signal?.aborted) {
     throw new MediatedTurnError("DELEGATE_CANCELLED_BEFORE_ACCEPTANCE", "delegate request was cancelled before durable acceptance");
   }
@@ -406,18 +425,31 @@ class JsonlFrames {
 export class MediatedTurnService {
   constructor({
     adapterEngine,
+    clientRegistry,
+    getClientRegistry,
     storeForHandle,
     nativeClient,
     traceSinkFactory,
     assembler = new ExchangeAssembler(),
     gate = new ConversationGate(),
     clock = () => new Date(),
+    defaultSessionProfile = "default",
+    parentEnvironment = () => process.env,
+    platform = process.platform,
+    inspectReparse,
+    readinessEvaluator,
+    carrierOptions = {},
   } = {}) {
     if (!adapterEngine || typeof adapterEngine.getAdapter !== "function" || typeof adapterEngine.renderPrompt !== "function") {
       throw new TypeError("adapterEngine must implement the AdapterEngine application API");
     }
+    if (!clientRegistry && typeof getClientRegistry !== "function") {
+      throw new TypeError("clientRegistry or getClientRegistry is required");
+    }
     if (typeof storeForHandle !== "function") throw new TypeError("storeForHandle must be a function");
-    if (!nativeClient || typeof nativeClient.run !== "function") throw new TypeError("nativeClient must implement run()");
+    if (!nativeClient || typeof nativeClient.runPlan !== "function") {
+      throw new TypeError("nativeClient must implement runPlan()");
+    }
     if (typeof traceSinkFactory !== "function") throw new TypeError("traceSinkFactory must be a function");
     if (
       !assembler ||
@@ -432,6 +464,8 @@ export class MediatedTurnService {
     }
     if (typeof clock !== "function") throw new TypeError("clock must be a function");
     this.adapterEngine = adapterEngine;
+    this.clientRegistry = clientRegistry ?? null;
+    this.getClientRegistry = getClientRegistry ?? null;
     this.storeForHandle = storeForHandle;
     this.nativeClient = nativeClient;
     this.traceSinkFactory = traceSinkFactory;
@@ -439,17 +473,18 @@ export class MediatedTurnService {
     this.fallbackAssembler = new ExchangeAssembler();
     this.gate = gate;
     this.clock = clock;
+    this.defaultSessionProfile = defaultSessionProfile;
+    this.parentEnvironment = parentEnvironment;
+    this.platform = platform;
+    this.inspectReparse = inspectReparse;
+    this.readinessEvaluator = readinessEvaluator ?? null;
+    this.carrierOptions = carrierOptions;
     this.recoveryStores = new WeakSet();
   }
 
   async delegate(request) {
     const key = validateRequest(request);
-    const { handle, application, prompt, timeoutMs, signal, requestId } = request;
-    const profile = this.adapterEngine.assertCapability(application, "terminal_events");
-    this.adapterEngine.assertCapability(application, "prompt_delivery");
-    if (!Array.isArray(profile.transport.command) || profile.transport.command.length === 0) {
-      throw new MediatedTurnError("ADAPTER_COMMAND_INVALID", "verified adapter profile has no transport command");
-    }
+    const { handle, application, prompt, timeoutMs, signal, requestId, cwd, sessionProfile } = request;
 
     const store = await this.storeForHandle(handle);
     if (!store || typeof store.acceptExchange !== "function" || typeof store.commitExchange !== "function") {
@@ -472,9 +507,104 @@ export class MediatedTurnService {
     }
 
     const gateLease = this.gate.acquire(key);
-    const adapter = adapterBinding(profile);
+    let profile;
+    let adapter;
+    let recipe;
+    let preparedCarrier;
+    let invocationDescriptor;
     let acceptance;
     try {
+      const registry = this.getClientRegistry ? await this.getClientRegistry() : this.clientRegistry;
+      const resolved = registry.resolve({
+        application,
+        surface: "delegate",
+        sessionProfile: sessionProfile ?? this.defaultSessionProfile,
+      });
+      profile = this.adapterEngine.assertCapability(application, "terminal_events");
+      this.adapterEngine.assertCapability(application, "prompt_delivery");
+      adapter = adapterBinding(profile);
+
+      const ambientEnv = typeof this.parentEnvironment === "function"
+        ? this.parentEnvironment()
+        : this.parentEnvironment;
+      const environmentResult = compileClientEnvironment({
+        integrationEnvironment: resolved.integration.environment,
+        hostEnvironment: resolved.hostBinding.environment,
+        sessionEnvironment: resolved.sessionProfile.environment,
+        parentEnvironment: ambientEnv,
+        platform: this.platform,
+      });
+      const workspaceResult = await resolveWorkspace({
+        workspace: resolved.workspaceBinding,
+        cwd,
+        platform: this.platform,
+        ...(this.inspectReparse ? { inspectReparse: this.inspectReparse } : {}),
+      });
+      const policyResult = compileClientPolicy({
+        integrationPolicy: resolved.integration.policy,
+        hostPolicy: resolved.hostBinding.policy,
+        sessionPolicy: resolved.sessionProfile.policy,
+      });
+      const compiled = compileInvocationRecipe({
+        resolved,
+        environmentResult,
+        workspaceResult,
+        policyResult,
+      });
+      recipe = compiled.recipe;
+      preparedCarrier = await preparePromptCarrier(recipe.carrier, this.carrierOptions);
+
+      const staticEvidence = {
+        executable: {
+          state: "passed",
+          evidenceKind: "host_binding",
+          facts: { available: true },
+        },
+        environment_sources: {
+          state: "passed",
+          evidenceKind: "environment_compiler",
+          facts: {
+            required_count: environmentResult.readiness_facts.environment_sources.required_count,
+            resolved_count: environmentResult.readiness_facts.environment_sources.resolved_count,
+          },
+        },
+        environment_exact: {
+          state: "passed",
+          evidenceKind: "environment_compiler",
+          facts: { exact: true },
+        },
+        workspace: {
+          state: "passed",
+          evidenceKind: "workspace_resolver",
+          facts: { working_directory_id: workspaceResult.descriptor.workspace.working_directory_id },
+        },
+        prompt_carrier: {
+          state: "passed",
+          evidenceKind: "carrier_check",
+          facts: { kind: recipe.carrier.kind },
+        },
+        backend: {
+          state: "passed",
+          evidenceKind: "backend_check",
+          facts: { kind: recipe.backend.kind },
+        },
+      };
+
+      const readiness = this.readinessEvaluator
+        ? await this.readinessEvaluator({ resolved, recipe, staticEvidence })
+        : await runReadiness({
+            integrationRevision: resolved.integration.revision,
+            requiredDimensions: recipe.readiness.requiredDimensions,
+            probes: recipe.readiness.probes,
+            staticEvidence,
+            executor: createProcessProbeExecutor({
+              cwd: recipe.cwd,
+              environment: recipe.environment,
+            }),
+          });
+
+      invocationDescriptor = finalizeInvocationDescriptor(compiled.descriptorBasis, readiness);
+
       acceptance = await store.acceptExchange({
         prompt,
         senderParticipantId: "primary",
@@ -483,6 +613,7 @@ export class MediatedTurnService {
         adapter,
         requestId,
         selectedApplicationId: application,
+        invocationDescriptor,
       });
     } catch (error) {
       gateLease.release();
@@ -494,6 +625,7 @@ export class MediatedTurnService {
     let nativeResult = null;
     let invocationStarted = false;
     let rendered = null;
+    let materializedCarrier = null;
     let terminalProjection = null;
     let projectedRecords = [];
     let applicationObservation = null;
@@ -538,11 +670,14 @@ export class MediatedTurnService {
         evidence: { kind: "adapter_receipt", ref: `adapter:${profile.profile_id}:render:${acceptance.exchange_id}` },
       });
 
+      materializedCarrier = await materializePromptCarrier(preparedCarrier, rendered.bytes, this.carrierOptions);
+      const finalPlan = finalizeInvocationPlan(recipe, {
+        exchangeId: acceptance.exchange_id,
+        carrier: materializedCarrier,
+      });
+
       invocationStarted = true;
-      nativeResult = await this.nativeClient.run({
-        executable: rendered.command[0],
-        args: rendered.command.slice(1),
-        prompt: renderedText,
+      nativeResult = await this.nativeClient.runPlan(finalPlan, {
         timeoutMs,
         signal,
         onStdout: (chunk) => frames.push(chunk),
@@ -557,7 +692,7 @@ export class MediatedTurnService {
         deliveryEvents.push({
           stage: "adapter_emitted",
           observed_at: emissionTimestamp,
-          evidence: { kind: "adapter_receipt", ref: `transport:${acceptance.exchange_id}:stdin` },
+          evidence: { kind: "adapter_receipt", ref: `transport:${acceptance.exchange_id}:${recipe.carrier.kind}` },
         });
       }
 
@@ -633,6 +768,17 @@ export class MediatedTurnService {
                 status: "failed",
                 code: "NATIVE_APPLICATION_MISMATCH",
                 message: `receiver-native application '${projection.provenance.application.id}' differs from selected application '${application}'`,
+                retryable: false,
+              };
+              break;
+            }
+            const preflightVersion = invocationDescriptor.readiness?.version?.version;
+            const nativeVersion = projection.provenance.application.version;
+            if (preflightVersion && nativeVersion && preflightVersion !== nativeVersion) {
+              fault = {
+                status: "failed",
+                code: "NATIVE_APPLICATION_VERSION_MISMATCH",
+                message: `receiver-native application version '${nativeVersion}' differs from preflight version '${preflightVersion}'`,
                 retryable: false,
               };
               break;
@@ -713,6 +859,10 @@ export class MediatedTurnService {
         message: thrownMessage(error, "mediated turn processing failed"),
         retryable: false,
       };
+    } finally {
+      if (materializedCarrier) {
+        await cleanupPromptCarrier(materializedCarrier, this.carrierOptions).catch(() => {});
+      }
     }
 
     const stopConfirmed = nativeStopConfirmed(nativeResult, invocationStarted);

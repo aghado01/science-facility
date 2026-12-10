@@ -34,8 +34,7 @@
     "kind": "jsonl_stdin",
     "encoding": "utf-8",
     "framing": "json_lines",
-    "byte_preserving": true,
-    "command": ["fake-native", "--jsonl"]
+    "byte_preserving": true
   },
   "native_events": {
     "format": "jsonl",

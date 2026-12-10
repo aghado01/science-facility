@@ -12,6 +12,11 @@
       "path": "manifest-coverage.test.js"
     },
     {
+      "id": "typecheck",
+      "runner": "node-test",
+      "path": "typecheck.test.js"
+    },
+    {
       "id": "client-registry",
       "runner": "node-test",
       "path": "client-registry.test.js"
@@ -30,6 +35,11 @@
       "id": "client-integration",
       "runner": "node-test",
       "path": "client-integration.test.js"
+    },
+    {
+      "id": "golden-plans",
+      "runner": "node-test",
+      "path": "golden-plans.test.js"
     },
     {
       "id": "package-layout",

@@ -44,11 +44,17 @@ function validateRunRequest(request) {
   if (!Array.isArray(request.args) || request.args.some((arg) => typeof arg !== "string")) {
     throw new TypeError("args must be an array of strings");
   }
-  if (typeof request.prompt !== "string") {
-    throw new TypeError("prompt must be a string");
-  }
-  if (!isWellFormedUnicode(request.prompt)) {
-    throw new TypeError("prompt must be well-formed Unicode before UTF-8 encoding");
+  if (request.promptBytes !== undefined) {
+    if (!Buffer.isBuffer(request.promptBytes)) {
+      throw new TypeError("promptBytes must be a Buffer when supplied");
+    }
+  } else {
+    if (typeof request.prompt !== "string") {
+      throw new TypeError("prompt must be a string");
+    }
+    if (!isWellFormedUnicode(request.prompt)) {
+      throw new TypeError("prompt must be well-formed Unicode before UTF-8 encoding");
+    }
   }
   if (request.cwd !== undefined && typeof request.cwd !== "string") {
     throw new TypeError("cwd must be a string when supplied");
@@ -105,10 +111,43 @@ export class ProcessNativeClient {
     this.children = new Set();
   }
 
+  async runPlan(plan, { timeoutMs, signal, onStdout, onStderr } = {}) {
+    if (!plan || typeof plan !== "object" || Array.isArray(plan)) {
+      throw new TypeError("invocation plan must be an object");
+    }
+    if (plan.plan_version !== 1 || plan.backend?.kind !== "process") {
+      throw new TypeError("ProcessNativeClient requires a finalized v1 process invocation plan");
+    }
+    if (!plan.environment || typeof plan.environment !== "object" || Array.isArray(plan.environment)) {
+      throw new TypeError("plan.environment must be a complete environment object");
+    }
+    if (!plan.prompt || (plan.prompt.kind !== "stdin_utf8" && plan.prompt.kind !== "prompt_file")) {
+      throw new TypeError("plan.prompt must be a finalized stdin_utf8 or prompt_file carrier");
+    }
+    const isFileCarrier = plan.prompt.kind === "prompt_file";
+    const promptBytes = isFileCarrier
+      ? Buffer.alloc(0)
+      : Buffer.from(plan.prompt.readBytes());
+    return this.run({
+      executable: plan.executable,
+      args: [...plan.argv],
+      promptBytes,
+      reportedPromptBytes: isFileCarrier ? plan.prompt.bytes : promptBytes.length,
+      cwd: plan.cwd,
+      env: { ...plan.environment },
+      timeoutMs,
+      signal,
+      onStdout,
+      onStderr,
+    });
+  }
+
   async run({
     executable,
     args,
     prompt,
+    promptBytes,
+    reportedPromptBytes,
     timeoutMs,
     signal,
     cwd,
@@ -116,10 +155,11 @@ export class ProcessNativeClient {
     onStdout,
     onStderr,
   } = {}) {
-    const request = { executable, args, prompt, timeoutMs, signal, cwd, env, onStdout, onStderr };
+    const request = { executable, args, prompt, promptBytes, timeoutMs, signal, cwd, env, onStdout, onStderr };
     validateRunRequest(request);
     const effectiveTimeoutMs = positiveInteger(timeoutMs ?? this.defaultTimeoutMs, "timeoutMs");
-    const promptBuffer = Buffer.from(prompt, "utf8");
+    const promptBuffer = promptBytes !== undefined ? promptBytes : Buffer.from(prompt, "utf8");
+    const promptByteCount = reportedPromptBytes !== undefined ? reportedPromptBytes : promptBuffer.length;
     const startedAt = Date.now();
 
     if (signal?.aborted) {
@@ -154,7 +194,7 @@ export class ProcessNativeClient {
       try {
         child = spawn(executable, args, {
           cwd,
-          env: { ...process.env, ...(env ?? {}) },
+          env: env !== undefined ? { ...env } : { ...process.env },
           shell: false,
           windowsHide: true,
           stdio: ["pipe", "pipe", "pipe"],
@@ -226,7 +266,7 @@ export class ProcessNativeClient {
           signal: childSignal ?? null,
           error: errorFact(error),
           prompt: {
-            bytes: promptBuffer.length,
+            bytes: promptByteCount,
             writeCompleted: promptWriteCompleted,
             ...(promptWriteCompletedAt ? { writeCompletedAt: promptWriteCompletedAt } : {}),
           },
