@@ -9,6 +9,8 @@ $ErrorActionPreference = 'Stop'
 $summaryPrefix = 'PARA_TEST_SUMMARY '
 
 try {
+    . (Join-Path $PSScriptRoot '../brewery/node/runtime.ps1')
+    $node = Resolve-ParaNode
     $resolvedManifest = (Resolve-Path -LiteralPath $ManifestPath).Path
     $manifestRoot = Split-Path -Parent $resolvedManifest
     $manifest = Get-Content -Raw -LiteralPath $resolvedManifest | ConvertFrom-Json -Depth 100
@@ -75,10 +77,10 @@ try {
                     throw "test reporter is missing: $reporter"
                 }
                 $reporterUri = ([System.Uri]::new($reporter)).AbsoluteUri
-                $output = @(& node '--test' '--test-concurrency=1' "--test-reporter=$reporterUri" $suitePath 2>&1)
+                $output = @(& $node '--test' '--test-concurrency=1' "--test-reporter=$reporterUri" $suitePath 2>&1)
             }
             'node-script' {
-                $output = @(& node $suitePath 2>&1)
+                $output = @(& $node $suitePath 2>&1)
             }
             'powershell' {
                 $pwsh = Join-Path $PSHOME 'pwsh.exe'

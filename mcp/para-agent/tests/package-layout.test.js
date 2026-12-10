@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +29,53 @@ async function readJson(...segments) {
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const RECIPE_MUST_NOT_HAVE = ["type", "main", "bin", "scripts"];
 const MANIFEST_MUST_NOT_HAVE = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+
+function resolveNode(overrides) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (["node", "npm_node_execpath", "para_node_runtime", "path"].includes(key.toLowerCase())) delete env[key];
+  }
+  env.PATH = [path.dirname(process.execPath), process.env.PATH].join(path.delimiter);
+  return spawnSync("pwsh", [
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+    "$ErrorActionPreference = 'Stop'; . ./brewery/node/runtime.ps1; Resolve-ParaNode",
+  ], { cwd: PACKAGE_ROOT, env: { ...env, ...overrides }, encoding: "utf8" });
+}
+
+test("system Node selection honors npm executable precedence and PATH", () => {
+  const missing = path.join(PACKAGE_ROOT, "missing-node-for-test");
+  for (const overrides of [
+    { NODE: process.execPath, npm_node_execpath: missing },
+    { npm_node_execpath: process.execPath },
+    {},
+  ]) {
+    const result = resolveNode({ PARA_NODE_RUNTIME: "system", ...overrides });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(path.normalize(result.stdout.trim()), path.normalize(process.execPath));
+  }
+  const invalid = resolveNode({ PARA_NODE_RUNTIME: "system", NODE: missing, npm_node_execpath: process.execPath });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /absolute executable path/);
+  assert.notEqual(resolveNode({ PARA_NODE_RUNTIME: "typo" }).status, 0);
+});
+
+test("the default selects the pinned local distribution independently of npm and PATH", async () => {
+  const { version, sha256 } = await readJson(RECIPE_DIR, "runtime.json");
+  const os = process.platform === "win32" ? "win" : process.platform;
+  const result = resolveNode({ NODE: "invalid-system-node" });
+  if ((process.env.PARA_NODE_RUNTIME ?? "local").toLowerCase() === "local") {
+    assert.equal(result.status, 0, result.stderr);
+  }
+  // A system-only installation can run this suite without restoring local Node.
+  const shelf = path.join(PACKAGE_ROOT, "deps", "bin", "node");
+  if (result.status === 0) {
+    const selected = result.stdout.trim();
+    const distribution = path.relative(shelf, selected).split(path.sep)[0];
+    assert.ok(Object.keys(sha256).some(target => target.startsWith(os + "-") && distribution === `node-v${version}-${target}`));
+  } else {
+    assert.match(result.stderr, /Local Node .* is missing|No local Node distribution/);
+  }
+});
 
 test("PACKAGE-LAYOUT: the root manifest declares the package and no dependencies", async () => {
   const manifest = await readJson(PACKAGE_ROOT, "package.json");
