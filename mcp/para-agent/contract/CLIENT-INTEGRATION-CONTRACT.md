@@ -58,7 +58,7 @@ migrated. Current behavior is not evidence that every rule below is implemented.
   `NATIVE_APPLICATION_VERSION_MISMATCH`.
 - Live-verified claims name the observed version. They do not require a
   configuration bump.
-- AGY remains fail closed until its profile is independently evidenced.
+- The AGY 1.5.24 headless profile uses the native conversation ID on `init`, `step_update`, and `result`. A successful reply comes from `result.response`. Its [captured stream](../tests/fixtures/adapters/agy/1.5.24/stdout.reduced.jsonl) and [live pilot](../tests/live-agy.test.js) cover this path.
 
 ## Policy lattice
 

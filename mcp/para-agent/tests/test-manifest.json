@@ -134,6 +134,11 @@
   ],
   "live": [
     {
+      "id": "live-agy",
+      "runner": "node-test",
+      "path": "live-agy.test.js"
+    },
+    {
       "id": "live-windows",
       "runner": "node-test",
       "path": "live-windows.test.js"

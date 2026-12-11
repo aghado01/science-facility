@@ -7,7 +7,7 @@ An MCP server with two deliberately separate supervisory surfaces:
 
 Supervisor-agnostic: any MCP-speaking client can use it. Backend-agnostic: it speaks only the tmux command language, so it runs on [psmux](https://github.com/psmux/psmux) on native Windows and on real tmux elsewhere.
 
-**Status: draft (0.1.0).** The console surface has measured psmux 3.3.7 coverage, while the mediated path passes the manifest's 17 bounded suites / 165 tests across fake clients, persistence, adapters, raw traces, service orchestration, MCP wiring, recovery, and runner contracts. Claude and Codex have version-labelled captured-stream fixtures; the AGY profile remains explicitly unverified. The optional live suite is environment- and credential-dependent, so bounded green tests alone are not a release claim. See [Verified behavior](#verified-behavior).
+**Draft (0.1.0).** The mediated client collection includes Google Antigravity CLI (`agy`), Claude Code (`claude`), and Codex CLI (`codex`). Each has a version-labelled native stream fixture. The original Claude–AGY prototype let Claude brief Antigravity. Today any MCP supervisor can select AGY by its application ID. See [Verified behavior](#verified-behavior).
 
 ## Why this exists
 
@@ -105,6 +105,40 @@ The repository MCP registration uses the launcher directly. For a separate clien
 
 The `-L` namespace matters: agent sessions live in their own server namespace, so `list` never sees your interactive sessions and `kill` cannot reach them.
 
+### Delegate to AGY
+
+Set `PARA_CLIENT_HOST_BINDINGS_DIR` in the MCP server environment to a directory containing your host's `agy.json`. On Windows, use the executable path returned by `(Get-Command agy.exe).Source` and an absolute workspace root in the following binding. The declared user-profile and app-data variables let AGY use its existing sign-in.
+
+```json
+{
+  "schema_version": 1,
+  "id": "agy-local",
+  "revision": "agy-host-local-v1",
+  "platform": "win32",
+  "integration_id": "agy",
+  "integration_revision": "agy-int-v1",
+  "executable": { "path": "C:/tools/agy/agy.exe" },
+  "workspaces": [{ "id": "default", "root": "D:/projects/example" }],
+  "policy": {
+    "ceiling": { "access": "read", "web": false, "tools": [], "sandbox": "read-only" },
+    "defaults": { "access": "read", "web": false, "tools": [], "sandbox": "read-only" }
+  },
+  "environment": {
+    "sources": {},
+    "entries": [
+      { "name": "SYSTEMROOT", "kind": "inherit" },
+      { "name": "USERPROFILE", "kind": "inherit" },
+      { "name": "APPDATA", "kind": "inherit" },
+      { "name": "LOCALAPPDATA", "kind": "inherit" },
+      { "name": "TEMP", "kind": "inherit" },
+      { "name": "TMP", "kind": "inherit" }
+    ]
+  }
+}
+```
+
+Call `delegate` with `{"application":"agy","handle":"review","prompt":"Reply with exactly OK."}`. AGY reads the prompt from stdin and runs with strict tool permissions. Pass the returned `receipt.exchange_id` as `xid` to `scrutinize` with the same handle to retrieve the committed turn.
+
 ## Tools
 
 | Tool | Purpose |
@@ -199,7 +233,9 @@ Against psmux 3.3.7 on Windows 11, via the MCP wire protocol (21/21) and against
 - `exec` leaves no session behind.
 - Completion detection overhead is roughly 0.5–0.9s on top of the command's own runtime.
 
-The manifest-driven suite under `mcp/tests/para-agent/` now exercises the frozen mediated boundary separately. The exact-current bounded gate passed 17 suites / 165 tests with zero failures, skips, cancellations, or aborted suites. Coverage includes strict JSON Schema and semantic validation, acceptance-WAL recovery and serialized indexes, file-synced terminal row/marker ordering, immutable raw traces, exact-tuple quarantine reconciliation across restart, canonical identity rejection before transcript routing, read-only MCP status and the separate admin boundary, structured Nu failures and typed queries, versioned adapter conformance, exact hostile Unicode stdin, native transport timeout/cancel/buffer outcomes, per-conversation gating, durable terminalization, MCP-wire `delegate`/`scrutinize`, Console regressions, primary-skill examples, and runner false-green enforcement. A named `NU-SCRUTINY-FALSE-SUCCESS` regression protects against successful pseudo-JSON errors.
+The bounded suite in [tests](tests) covers versioned native event captures, exact UTF-8 stdin delivery, MCP delegation and scrutiny, raw traces, transcript recovery, quarantine, and the console.
+
+The opt-in Windows AGY pilot runs an authenticated echo turn through the registered MCP tools. AGY 1.5.24 emitted a conversation ID, partial text deltas, and a successful terminal `result.response`. The adapter preserves the terminal text including its trailing newline. Run the pilot from this directory with `pwsh -NoProfile -File ./tests/run.ps1 -Live -Suite live-agy`.
 
 The live Windows suite checks pinned Nu/psmux behavior and includes a real Claude mediation pilot proving stdin, terminal reply, live application/model provenance, and raw digest. The exact-current isolated gate passed 2/2 on 2026-08-14 against Nu 0.114.1, psmux 3.3.7, and Claude 2.1.226. That is evidence for this one versioned pilot, not a claim that the full optional live matrix or every external client currently passes.
 
@@ -257,8 +293,6 @@ The `-L` namespace confines it to its own sessions, and per-tool permissions are
 Content read from a pane is untrusted input. A program running in a supervised pane can print text designed to look like instructions to whatever agent reads it.
 
 ## Not yet implemented
-
-**Verified AGY mediation.** AGY is present only as a fail-closed, unverified profile. A native-stream probe against installed AGY 1.1.13 on 2026-08-14 produced zero stream bytes and surfaced an authentication-wait timeout, but operator diagnosis now points to an AGY launch/configuration problem — possibly specific to launching through Nu — rather than an authentication failure. The timeout is therefore a symptom, not the root-cause classification, and no fixture or capability was inferred from it. AGY must not be used for `delegate` until the launch issue is resolved and a current version-labelled native stream passes the common adapter and real-client conformance gates. Transcript or SQLite metadata is not an acceptable model-identity fallback.
 
 **Server-initiated messages.** Everything here is request/response: the supervisor asks, para-agent answers. The server never speaks first, so it cannot announce "the agent you spawned just finished" — the supervisor has to come back and `wait` or `read`. MCP does allow a server to emit progress and log notifications during a long call, and those would let `wait` stream intermediate output instead of returning one lump at the end. Neither is wired up yet. Note the protocol ceiling: a server can *notify*, but it cannot *call* the client, so genuine push-driven supervision needs the supervisor to be sitting in a wait.
 
