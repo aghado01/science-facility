@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "tool": "psmux",
+  "version": "3.3.7",
+  "commit": "05cc5d4cded047bd3f3d1955299fd0bd259f2d81",
+  "release_url": "https://github.com/psmux/psmux/releases/tag/v3.3.7",
+  "artifacts": {
+    "windows-x64": {
+      "url": "https://github.com/psmux/psmux/releases/download/v3.3.7/psmux-v3.3.7-windows-x64.zip",
+      "sha256": "60ff7b236f64184921cef3c1ff2611aa5a36fcc7ed8e2a58e968b8ded57f6028",
+      "archive": "zip",
+      "executable": "tmux.exe"
+    },
+    "windows-arm64": {
+      "url": "https://github.com/psmux/psmux/releases/download/v3.3.7/psmux-v3.3.7-windows-arm64.zip",
+      "sha256": "9404969b06f41acd1e7cbb56bbee074dc62389a650d8a7dbab71c8181e9b5efc",
+      "archive": "zip",
+      "executable": "tmux.exe"
+    }
+  }
+}

@@ -42,17 +42,20 @@ The frozen boundary is [MEDIATED-EXCHANGE-CONTRACT.md](contract/MEDIATED-EXCHANG
 
 ## Install
 
-From the para-agent directory, restore Node and the locked npm packages with PowerShell 7. The default restore uses `tar` to unpack the verified Node distribution and uses its bundled npm.
+From the para-agent directory, run the following with PowerShell 7 and `tar` available.
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/node/restore-node.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/restore.ps1
 ```
 
-The transcript views used by `scrutinize` and the bounded MCP tests require Nu.
-To install the package-local distribution and its plugins, run
-`pwsh -NoProfile -File ./brewery/nu/restore-nu.ps1`. The [Nu pin](brewery/nu/pin.json)
-is independent of the Nushell MCP. Set `PARA_NU_BIN` to select an explicit executable.
-Otherwise the resolver uses the package copy, falling back to Nu on PATH if absent.
+The default restore verifies pinned Node, installs the locked packages with its bundled npm,
+and restores Nu with its plugins. On Windows x64 and ARM64 it also installs the verified
+[psmux release](brewery/mux/pin.json) as `deps/bin/mux/tmux.exe`. On Unix, install tmux separately.
+The [Nu pin](brewery/nu/pin.json) for console panes and `scrutinize` is independent of the Nushell MCP.
+
+To use an existing installation, set `PARA_MUX_BIN` or `PARA_NU_BIN` to the absolute executable
+path for both restore and launch. Each override skips that download. For individual repairs,
+see the [brewery recipes](brewery/README.md#recipes).
 
 The restore, MCP launcher, quarantine CLI, Nu console reader, and test runner share two independent settings. `PARA_NODE_RUNTIME` selects the executable. `PARA_NODE_MODULES` selects where para-agent resolves packages.
 
@@ -99,7 +102,6 @@ The repository MCP registration uses the launcher directly. For a separate clien
       "command": "pwsh",
       "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "/absolute/path/to/para-agent/scripts/para-agent.ps1"],
       "env": {
-        "PARA_MUX_BIN": "/absolute/path/to/para-agent/deps/bin/mux/tmux.exe",
         "PARA_MUX_NAMESPACE": "para",
         "PSMUX_CONFIG_FILE": "/absolute/path/to/para-agent/config/mux/mux.conf",
         "PSMUX_NO_WARM": "1"
@@ -111,7 +113,7 @@ The repository MCP registration uses the launcher directly. For a separate clien
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PARA_MUX_BIN` | `psmux.exe` / `tmux`, searched under `PSMUX_HOME` and `$PORTABLE_ROOT/psmux` | Multiplexer binary |
+| `PARA_MUX_BIN` | Package `deps/bin/mux/`, then workspace locations, `PSMUX_HOME`, `$PORTABLE_ROOT/psmux` and PATH | Multiplexer executable override |
 | `PARA_MUX_NAMESPACE` | `para` | `-L` namespace, isolating agent sessions from your own |
 | `PARA_SESSION_PREFIX` | `agent-` | Prefix applied to every session name |
 | `PARA_DELTA_WINDOW` | `1000` | Scrollback depth used for delta reads |

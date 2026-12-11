@@ -72,7 +72,10 @@ which recipe produced it.
 |---|---|---|---|
 | node | `brewery/node/` — runtime archive pins, npm lock, and restore script | `deps/bin/node/` and `deps/node_modules/` | **complete** |
 | nu | [pin and restore script](nu/) | `deps/bin/nu/` | **complete** |
-| mux | — | `deps/bin/mux/` | **no recipe** — hand-deposited |
+| mux | [Windows pin and restore script](mux/) | `deps/bin/mux/` | **complete** |
+
+Run `pwsh -NoProfile -File ./brewery/restore.ps1` from the package root to restore the
+selected dependencies together. See [install settings](../README.md#install) for overrides.
 
 ### node
 
@@ -107,5 +110,10 @@ before replacing the distribution. Unix platforms require tar.
 
 ### mux
 
-The psmux build reporting `tmux 3.3.7` is still hand-deposited.
-Keep the working copy until a restore recipe exists.
+On Windows, `pwsh -NoProfile -File ./brewery/mux/restore-mux.ps1` installs the
+`tmux.exe` entry point from [psmux v3.3.7](https://github.com/psmux/psmux/releases/tag/v3.3.7).
+The [pin](mux/pin.json) records the tagged commit and the SHA-256 digests from the
+[upstream release assets](https://api.github.com/repos/psmux/psmux/releases/tags/v3.3.7).
+The recipe verifies the ZIP under `build/mux/` before extraction and checks both version
+and revision before replacing the executable. If a cached ZIP fails verification, remove
+that ZIP and retry. Stop any active psmux sessions before replacing a different binary.

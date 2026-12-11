@@ -6,6 +6,7 @@ param()
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../verified-archive.ps1')
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $pin = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'pin.json') -Raw | ConvertFrom-Json -AsHashtable
 $os = if ($IsWindows) { 'windows' } elseif ($IsMacOS) { 'darwin' } elseif ($IsLinux) { 'linux' }
@@ -26,7 +27,6 @@ function Test-NuDistribution([string] $Directory) {
 
 $build = Join-Path $root 'build/nu'
 $destination = Join-Path $root 'deps/bin/nu'
-$archive = Join-Path $build ([IO.Path]::GetFileName($artifact.url))
 $stage = Join-Path $build ([guid]::NewGuid().ToString('N'))
 $extract = Join-Path $stage 'extract'
 $previous = Join-Path $stage 'previous'
@@ -34,17 +34,7 @@ $installed = $false
 $verified = $false
 New-Item -ItemType Directory -Path $extract -Force | Out-Null
 try {
-    $download = !(Test-Path -LiteralPath $archive -PathType Leaf)
-    $candidate = $archive
-    if ($download) {
-        $candidate = Join-Path $stage 'download'
-        Invoke-WebRequest -Uri $artifact.url -OutFile $candidate
-    }
-    $hash = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($hash -ne $artifact.sha256) {
-        throw "Archive SHA-256 mismatch for $candidate (expected $($artifact.sha256), got $hash)."
-    }
-    if ($download) { Move-Item -LiteralPath $candidate -Destination $archive }
+    $archive = Get-ParaVerifiedArchive $artifact $build $stage
 
     switch ($artifact.archive) {
         'zip' { Expand-Archive -LiteralPath $archive -DestinationPath $extract }
@@ -79,7 +69,7 @@ try {
     [pscustomobject]@{
         Version = $pin.version
         Platform = $platform
-        ArchiveSHA256 = $hash
+        ArchiveSHA256 = $artifact.sha256
         Executable = Join-Path $destination $artifact.executable
     }
 } finally {

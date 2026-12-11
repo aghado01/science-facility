@@ -39,9 +39,9 @@ const BIN_CANDIDATES = [
 
 /** Well-known install locations checked before falling back to PATH lookup. */
 const BIN_HINTS = [
+  path.join(PACKAGE_ROOT, "deps", "bin", "mux"),
   path.join(process.cwd(), "mcp", "para-agent", "deps", "bin", "mux"),
   path.join(process.cwd(), "deps", "bin", "mux"),
-  path.join(PACKAGE_ROOT, "deps", "bin", "mux"),
   process.env.PSMUX_HOME,
   process.env.PORTABLE_ROOT ? path.join(process.env.PORTABLE_ROOT, "psmux") : null,
 ].filter(Boolean);
