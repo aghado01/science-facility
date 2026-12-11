@@ -242,6 +242,7 @@ async function readJsonl(filePath, kind) {
         { physical_row: index, cause: error.message },
       );
     }
+    if (index === 0 && kind === "TRANSCRIPT") assertHeader(rows[0]);
   }
 
   return {
@@ -391,12 +392,6 @@ export class TranscriptStore {
 
     return this._withWriteLane(async () => {
       const state = await this._scanState();
-      if (state.header.schema_version === 1) {
-        throw new TranscriptStoreError(
-          "TRANSCRIPT_UPGRADE_REQUIRED",
-          "v1 transcript ledgers do not accept new exchanges; select a new v2 session handle",
-        );
-      }
       requireString(senderParticipantId, "senderParticipantId");
       requireString(receiverParticipantId, "receiverParticipantId");
       requireString(conversationKey, "conversationKey");
@@ -476,7 +471,7 @@ export class TranscriptStore {
         invocation_descriptor: validatedDescriptor,
         writer: this._writerEvidence(),
       };
-      assertAcceptanceWalRow(acceptance, 2);
+      assertAcceptanceWalRow(acceptance);
       await this._appendRow(this.walPath, acceptance, state.walNeedsFraming);
       return acceptance;
     });
@@ -667,10 +662,9 @@ export class TranscriptStore {
         }
       }
 
-      const dialect = state.header.schema_version;
       const reconciliation = {
         record_type: "conversation_reconciliation",
-        schema_version: dialect,
+        schema_version: 2,
         reconciliation_id: `rid-${crypto.randomUUID()}`,
         conversation_key: conversationKey,
         exchange_id: exchangeId,
@@ -689,7 +683,7 @@ export class TranscriptStore {
         authority: { kind: "local_operator" },
         writer: this._writerEvidence(),
       };
-      assertAcceptanceWalRow(reconciliation, dialect);
+      assertAcceptanceWalRow(reconciliation);
       await this._appendRow(this.walPath, reconciliation, state.walNeedsFraming);
       state.reconciliations.set(tupleKey, reconciliation);
       this._recoveryNotices = recoveryNoticesOf(state);
@@ -823,10 +817,9 @@ export class TranscriptStore {
         ...(acceptance.request_id ? { request_id: acceptance.request_id } : {}),
       },
     };
-    const dialect = this._header?.schema_version ?? acceptance.schema_version;
     const exchange = {
       record_type: "transcript_exchange",
-      schema_version: dialect,
+      schema_version: 2,
       exchange_id: acceptance.exchange_id,
       exchange_index: exchangeIndex,
       exchange_start: acceptance.accepted_at,
@@ -837,7 +830,7 @@ export class TranscriptStore {
       receiver_participant_id: acceptance.receiver_participant_id,
       ...(payload.application ? { application: payload.application } : {}),
       adapter: acceptance.adapter,
-      ...(dialect === 2 ? { invocation_descriptor: structuredClone(acceptance.invocation_descriptor) } : {}),
+      invocation_descriptor: structuredClone(acceptance.invocation_descriptor),
       ...(payload.model ? { model: payload.model } : {}),
       ...(payload.native ? { native: payload.native } : {}),
       status: payload.status,
@@ -852,16 +845,15 @@ export class TranscriptStore {
 
   _terminalMarker(exchange, exchangeDigest, { repaired = false } = {}) {
     const terminalAt = terminalTime(this.clock, exchange.exchange_end);
-    const dialect = exchange.schema_version;
     const marker = {
       record_type: "exchange_terminal_marker",
-      schema_version: dialect,
+      schema_version: 2,
       exchange_id: exchange.exchange_id,
       exchange_index: exchange.exchange_index,
       terminal_status: exchange.status,
       terminal_at: terminalAt,
       exchange_sha256: exchangeDigest,
-      ...(dialect === 2 ? { invocation_descriptor: structuredClone(exchange.invocation_descriptor) } : {}),
+      invocation_descriptor: structuredClone(exchange.invocation_descriptor),
       ...(repaired ? {
         recovery: {
           kind: "missing_terminal_marker_repaired",
@@ -871,7 +863,7 @@ export class TranscriptStore {
       } : {}),
       writer: this._writerEvidence(),
     };
-    return assertAcceptanceWalRow(marker, dialect);
+    return assertAcceptanceWalRow(marker);
   }
 
   _summarize(exchange) {
@@ -920,7 +912,7 @@ export class TranscriptStore {
       throw new TranscriptStoreError("TRANSCRIPT_HEADER_MISSING", "transcript has no row-0 header");
     }
 
-    const header = assertHeader(transcript.rows[0]);
+    const header = transcript.rows[0];
     if (header.transcript_id !== this.transcriptId || header.session.session_id !== this.sessionId) {
       throw new TranscriptStoreError(
         "TRANSCRIPT_IDENTITY_MISMATCH",
@@ -951,7 +943,6 @@ export class TranscriptStore {
       priorIndex = exchange.exchange_index;
     }
 
-    const dialect = header.schema_version;
     const acceptances = new Map();
     const acceptanceOrder = [];
     const markers = new Map();
@@ -960,7 +951,7 @@ export class TranscriptStore {
     const idempotency = new Map();
     const laneBindings = new Map();
     for (const row of wal?.rows ?? []) {
-      assertAcceptanceWalRow(row, dialect);
+      assertAcceptanceWalRow(row);
       if (row.record_type === "exchange_acceptance") {
         if (acceptances.has(row.exchange_id)) {
           throw new TranscriptStoreError("ACCEPTANCE_DUPLICATE", `duplicate acceptance '${row.exchange_id}'`);
@@ -972,17 +963,15 @@ export class TranscriptStore {
         if (!participantIds.has(row.sender_participant_id) || !participantIds.has(row.receiver_participant_id)) {
           throw new TranscriptStoreError("ACCEPTANCE_PARTICIPANT_UNKNOWN", "acceptance references an unknown participant");
         }
-        if (dialect === 2) {
-          const bindingKey = laneBindingKey(row.selected_application_id, row.invocation_descriptor);
-          const priorBinding = laneBindings.get(row.conversation_key);
-          if (priorBinding !== undefined && priorBinding !== bindingKey) {
-            throw new TranscriptStoreError(
-              "CONVERSATION_BINDING_CONFLICT",
-              `conversation '${row.conversation_key}' contains conflicting v2 lane bindings`,
-            );
-          }
-          laneBindings.set(row.conversation_key, bindingKey);
+        const bindingKey = laneBindingKey(row.selected_application_id, row.invocation_descriptor);
+        const priorBinding = laneBindings.get(row.conversation_key);
+        if (priorBinding !== undefined && priorBinding !== bindingKey) {
+          throw new TranscriptStoreError(
+            "CONVERSATION_BINDING_CONFLICT",
+            `conversation '${row.conversation_key}' contains conflicting v2 lane bindings`,
+          );
         }
+        laneBindings.set(row.conversation_key, bindingKey);
         acceptances.set(row.exchange_id, row);
         acceptanceOrder.push(row.exchange_id);
         if (row.idempotency_key) idempotency.set(row.idempotency_key, row.exchange_id);
@@ -1091,8 +1080,7 @@ export class TranscriptStore {
         && acceptance.selected_application_id !== exchange.application.id) {
         throw new TranscriptStoreError("TRANSCRIPT_APPLICATION_MISMATCH", `observed application differs from selected adapter application`);
       }
-      if (dialect === 2
-        && canonicalSemanticJson(exchange.invocation_descriptor) !== canonicalSemanticJson(acceptance.invocation_descriptor)) {
+      if (canonicalSemanticJson(exchange.invocation_descriptor) !== canonicalSemanticJson(acceptance.invocation_descriptor)) {
         throw new TranscriptStoreError(
           "TRANSCRIPT_ACCEPTANCE_MISMATCH",
           `terminal exchange '${exchange.exchange_id}' invocation_descriptor disagrees with durable acceptance`,
@@ -1111,8 +1099,7 @@ export class TranscriptStore {
       ) {
         throw new TranscriptStoreError("ACCEPTANCE_MARKER_MISMATCH", `terminal marker '${exchangeId}' does not bind the persisted exchange`);
       }
-      if (dialect === 2
-        && canonicalSemanticJson(marker.invocation_descriptor) !== canonicalSemanticJson(exchange.invocation_descriptor)) {
+      if (canonicalSemanticJson(marker.invocation_descriptor) !== canonicalSemanticJson(exchange.invocation_descriptor)) {
         throw new TranscriptStoreError(
           "ACCEPTANCE_MARKER_MISMATCH",
           `terminal marker '${exchangeId}' invocation_descriptor does not match its persisted exchange`,

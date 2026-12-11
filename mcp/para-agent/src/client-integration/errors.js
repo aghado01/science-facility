@@ -28,7 +28,7 @@ const DEFINITIONS = Object.freeze({
   CLIENT_CWD_ESCAPE: ["The requested managed client working directory escapes its workspace.", false],
   CLIENT_CWD_REPARSE: ["The requested managed client working directory traverses a disallowed reparse point.", false],
   CONVERSATION_BINDING_CONFLICT: ["The conversation is already bound to different managed client context.", false],
-  TRANSCRIPT_UPGRADE_REQUIRED: ["The transcript must be upgraded or replaced before accepting new managed turns.", false],
+  TRANSCRIPT_VERSION_UNSUPPORTED: ["Only v2 transcripts are supported. Select a new session.", false],
   READINESS_EXECUTABLE_UNAVAILABLE: ["The managed client executable is unavailable.", true],
   READINESS_VERSION_UNSUPPORTED: ["The managed client executable version is unsupported.", false],
   READINESS_CONFIGURATION_FAILED: ["Managed client configuration readiness failed.", false],

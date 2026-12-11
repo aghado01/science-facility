@@ -8,16 +8,16 @@ import {
   assertHeader,
   describeRawTrace,
   sha256Utf8,
-  validateExchangeSchema,
-  validateHeaderSchema,
+  validateExchangeV2Schema,
+  validateHeaderV2Schema,
 } from "../src/schema-validation.js";
-import { TEST_ADAPTER, validExchange, validHeader } from "./support/fixtures.js";
+import { TEST_ADAPTER, validExchange, validHeader, validInvocationDescriptor } from "./support/fixtures.js";
 
 test("JSON Schema 2020-12 validators compile in strict mode and accept canonical fixtures", () => {
   const header = validHeader();
   const exchange = validExchange();
-  assert.equal(validateHeaderSchema(header), true, JSON.stringify(validateHeaderSchema.errors));
-  assert.equal(validateExchangeSchema(exchange), true, JSON.stringify(validateExchangeSchema.errors));
+  assert.equal(validateHeaderV2Schema(header), true, JSON.stringify(validateHeaderV2Schema.errors));
+  assert.equal(validateExchangeV2Schema(exchange), true, JSON.stringify(validateExchangeV2Schema.errors));
   assert.equal(assertHeader(header), header);
   assert.equal(assertExchange(exchange, header), exchange);
 });
@@ -25,8 +25,8 @@ test("JSON Schema 2020-12 validators compile in strict mode and accept canonical
 test("closed allOf record variants reject undeclared properties without rejecting base properties", () => {
   const exchange = validExchange();
   exchange.records[1].undeclared = true;
-  assert.equal(validateExchangeSchema(exchange), false);
-  assert.ok(validateExchangeSchema.errors.some((error) => error.keyword === "unevaluatedProperties"));
+  assert.equal(validateExchangeV2Schema(exchange), false);
+  assert.ok(validateExchangeV2Schema.errors.some((error) => error.keyword === "unevaluatedProperties"));
 });
 
 test("semantic validation rejects duplicate participant identities", () => {
@@ -68,8 +68,8 @@ test("incomplete traces disclose omissions and persisted schema rejects return-o
     observed_at: legacyEgress.exchange_end,
     reply_sha256: legacyEgress.records.at(-1).content_sha256,
   };
-  assert.equal(validateExchangeSchema(legacyEgress), false);
-  assert.ok(validateExchangeSchema.errors.some((error) => (
+  assert.equal(validateExchangeV2Schema(legacyEgress), false);
+  assert.ok(validateExchangeV2Schema.errors.some((error) => (
     error.keyword === "additionalProperties"
       && error.instancePath === "/delivery"
       && error.params.additionalProperty === "egress"
@@ -81,7 +81,9 @@ test("acceptance WAL validation binds prompt digest and byte count", () => {
   const prompt = "Unicode prompt: λ";
   const row = {
     record_type: "exchange_acceptance",
-    schema_version: 1,
+    schema_version: 2,
+    selected_application_id: "codex",
+    invocation_descriptor: validInvocationDescriptor(),
     exchange_id: "xid-test",
     accepted_at: "2026-08-14T12:00:00.000Z",
     prompt: {

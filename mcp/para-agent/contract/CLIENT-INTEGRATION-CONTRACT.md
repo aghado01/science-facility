@@ -256,32 +256,21 @@ The exact order is:
 - Idempotent replay resolves against durable state before creating a second
   carrier or native invocation.
 
-## Persistence dialect and v1 transition
+## Transcript persistence
 
-One immutable row-0 header pins one persistence dialect.
+Only v2 ledgers are supported. The immutable row-0 header, terminal exchanges,
+and acceptance WAL rows (acceptances, terminal markers, and quarantine
+reconciliations) must all use v2. Read-only and writable opens reject unsupported
+header versions with `TRANSCRIPT_VERSION_UNSUPPORTED` before recovery, framing
+repair, or any change to transcript or WAL bytes. No legacy migration is performed.
+Select a new session for new work. Changing only the pane suffix may resolve to
+the same ledger.
 
-- Preserve all v1 schemas and validators unchanged.
-- Add v2 header, transcript-exchange, acceptance, terminal-marker, and required
-  reconciliation/recovery row variants.
-- New ledgers write a v2 header and v2 rows only.
-- Existing v1 ledgers remain fully readable/queryable and eligible for mandatory
-  same-dialect pending-acceptance recovery, missing-marker repair, and quarantine
-  reconciliation.
-- New normal acceptance into a v1 ledger fails before acceptance with
-  `TRANSCRIPT_UPGRADE_REQUIRED`.
-- Never append v2 normal rows under a v1 header, rewrite/reinterpret a v1 header,
-  or continue new v1 work without descriptors.
-- A caller needing new work selects a new mediation-ledger session/handle. A
-  different pane suffix is insufficient where routing normalizes to the same
-  session.
-- A chained segment or offline upgrade is deferred until cross-segment ordering,
-  indexes, digests, recovery, and quarantine rules are separately frozen.
-- “Dual read/write” means dual-read across v1 and v2 ledgers, v2-only new normal
-  writes, and same-dialect writes solely for mandatory legacy recovery/admin.
-
-V2 acceptance and terminal exchange/marker persist the same safe descriptor.
-The store copies it from acceptance and verifies exact equality. V1 scrutiny
-returns legacy rows without fabricating a descriptor or lane binding.
+Each read-only open validates one snapshot for all selectors until close.
+A new scrutiny request opens a fresh snapshot. Writable recovery terminalizes
+pending acceptances as interrupted and repairs missing markers, retaining
+quarantine evidence. The terminal exchange and marker copy the acceptance's
+safe invocation descriptor. The store verifies exact equality on every scan.
 
 ## Backends, diagnostics, and public errors
 
@@ -324,7 +313,7 @@ Frozen failure vocabulary:
 - Workspace/lane/store: `CLIENT_WORKSPACE_UNKNOWN`, `CLIENT_CWD_INVALID`,
   `CLIENT_CWD_MISSING`, `CLIENT_CWD_NOT_DIRECTORY`, `CLIENT_CWD_ESCAPE`,
   `CLIENT_CWD_REPARSE`, `CONVERSATION_BINDING_CONFLICT`,
-  `TRANSCRIPT_UPGRADE_REQUIRED`, plus existing busy/quarantine codes.
+  `TRANSCRIPT_VERSION_UNSUPPORTED`, plus existing busy/quarantine codes.
 - Readiness: `READINESS_EXECUTABLE_UNAVAILABLE`,
   `READINESS_VERSION_UNSUPPORTED`, `READINESS_CONFIGURATION_FAILED`,
   `READINESS_AUTHENTICATION_FAILED`, `READINESS_CAPABILITY_UNAVAILABLE`,
@@ -356,7 +345,7 @@ receipt and never rewrite, duplicate, or re-execute the exchange.
 
 ## Verification gates
 
-- Strict schema compilation and cross-dialect rejection for every v1/v2 row.
+- Strict v2 schema compilation and rejection of non-v2 transcript and WAL rows.
 - Fake-client registry/provider tests, immutable snapshots, version-intersection
   failures, and no client-specific branches in generic services.
 - Full policy widening/incomparability matrix and deterministic digest/plan
@@ -371,8 +360,8 @@ receipt and never rewrite, duplicate, or re-execute the exchange.
   preservation.
 - Ordering witness: recovery before gate; preflight creates no acceptance;
   post-accept carrier failure terminalizes once without native invocation.
-- V1 read/recovery/admin, v1 new-accept rejection, v2 new-ledger writes,
-  descriptor copy/equality, durable lane binding, and idempotency.
+- Byte-for-byte preservation of rejected v1 transcripts and WALs, v2 creation,
+  restart recovery, descriptor equality, durable lane binding, and idempotency.
 - Every new suite is named in `mcp/tests/para-agent/test-manifest.json`; the
   manifest runner, not discovery globs, is bounded authority.
 

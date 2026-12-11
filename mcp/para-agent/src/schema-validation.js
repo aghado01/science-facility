@@ -14,8 +14,6 @@ function loadSchema(name) {
   return JSON.parse(fs.readFileSync(path.join(SCHEMA_DIR, name), "utf8"));
 }
 
-export const transcriptHeaderSchema = loadSchema("transcript-header.schema.json");
-export const transcriptExchangeSchema = loadSchema("transcript-exchange.schema.json");
 export const transcriptHeaderV2Schema = loadSchema("transcript-header-v2.schema.json");
 export const transcriptExchangeV2Schema = loadSchema("transcript-exchange-v2.schema.json");
 
@@ -38,141 +36,6 @@ const writerEvidence = {
     fence: nonEmptyString,
   },
   additionalProperties: false,
-};
-
-/** Internal persisted contract for the acceptance WAL paired with a transcript. */
-export const acceptanceWalSchema = {
-  $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: "urn:science-facility:para-agent:schema:acceptance-wal:1",
-  title: "Para-Agent Exchange Acceptance WAL Row",
-  oneOf: [
-    {
-      type: "object",
-      required: [
-        "record_type",
-        "schema_version",
-        "exchange_id",
-        "accepted_at",
-        "prompt",
-        "sender_participant_id",
-        "receiver_participant_id",
-        "conversation_key",
-        "adapter",
-        "writer",
-      ],
-      properties: {
-        record_type: { const: "exchange_acceptance" },
-        schema_version: { const: 1 },
-        exchange_id: nonEmptyString,
-        accepted_at: { type: "string", format: "date-time" },
-        request_id: nonEmptyString,
-        idempotency_key: nonEmptyString,
-        selected_application_id: nonEmptyString,
-        prompt: {
-          type: "object",
-          required: ["text", "sha256", "bytes", "record_id"],
-          properties: {
-            text: { type: "string" },
-            sha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
-            bytes: { type: "integer", minimum: 0 },
-            record_id: nonEmptyString,
-          },
-          additionalProperties: false,
-        },
-        sender_participant_id: nonEmptyString,
-        receiver_participant_id: nonEmptyString,
-        conversation_key: nonEmptyString,
-        adapter: adapterBinding,
-        writer: writerEvidence,
-      },
-      additionalProperties: false,
-    },
-    {
-      type: "object",
-      required: [
-        "record_type",
-        "schema_version",
-        "exchange_id",
-        "exchange_index",
-        "terminal_status",
-        "terminal_at",
-        "exchange_sha256",
-        "writer",
-      ],
-      properties: {
-        record_type: { const: "exchange_terminal_marker" },
-        schema_version: { const: 1 },
-        exchange_id: nonEmptyString,
-        exchange_index: { type: "integer", minimum: 0 },
-        terminal_status: { enum: ["completed", "failed", "interrupted", "timeout"] },
-        terminal_at: { type: "string", format: "date-time" },
-        exchange_sha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
-        recovery: {
-          type: "object",
-          required: ["kind", "observed_at", "quarantine_reason"],
-          properties: {
-            kind: { const: "missing_terminal_marker_repaired" },
-            observed_at: { type: "string", format: "date-time" },
-            quarantine_reason: { const: AMBIGUOUS_COMMIT_QUARANTINE_REASON },
-          },
-          additionalProperties: false,
-        },
-        writer: writerEvidence,
-      },
-      additionalProperties: false,
-    },
-    {
-      type: "object",
-      required: [
-        "record_type",
-        "schema_version",
-        "reconciliation_id",
-        "conversation_key",
-        "exchange_id",
-        "expected",
-        "basis",
-        "reconciled_at",
-        "authority",
-        "writer",
-      ],
-      properties: {
-        record_type: { const: "conversation_reconciliation" },
-        schema_version: { const: 1 },
-        reconciliation_id: nonEmptyString,
-        conversation_key: nonEmptyString,
-        exchange_id: nonEmptyString,
-        expected: {
-          type: "object",
-          required: ["reason", "observed_at"],
-          properties: {
-            reason: nonEmptyString,
-            observed_at: { type: "string", format: "date-time" },
-          },
-          additionalProperties: false,
-        },
-        basis: {
-          type: "object",
-          required: ["kind", "evidence_ref"],
-          properties: {
-            kind: { enum: ["terminal_commit_verified", "operator_attested_native_stop"] },
-            evidence_ref: nonEmptyString,
-          },
-          additionalProperties: false,
-        },
-        reconciled_at: { type: "string", format: "date-time" },
-        authority: {
-          type: "object",
-          required: ["kind"],
-          properties: {
-            kind: { const: "local_operator" },
-          },
-          additionalProperties: false,
-        },
-        writer: writerEvidence,
-      },
-      additionalProperties: false,
-    },
-  ],
 };
 
 const invocationDescriptorRef = {
@@ -326,9 +189,6 @@ const ajv = new Ajv2020({
 });
 addFormats(ajv);
 
-export const validateHeaderSchema = ajv.compile(transcriptHeaderSchema);
-export const validateExchangeSchema = ajv.compile(transcriptExchangeSchema);
-export const validateAcceptanceWalSchema = ajv.compile(acceptanceWalSchema);
 export const validateHeaderV2Schema = ajv.compile(transcriptHeaderV2Schema);
 export const validateExchangeV2Schema = ajv.compile(transcriptExchangeV2Schema);
 export const validateAcceptanceWalV2Schema = ajv.compile(acceptanceWalV2Schema);
@@ -424,12 +284,13 @@ export function assertInvocationDescriptor(descriptor) {
 }
 
 export function assertHeader(header) {
-  const version = header?.schema_version;
-  if (version === 2) {
-    assertSchema(validateHeaderV2Schema, header, "header");
-  } else {
-    assertSchema(validateHeaderSchema, header, "header");
+  if (header?.schema_version !== 2) {
+    throw new PersistedValidationError(
+      "TRANSCRIPT_VERSION_UNSUPPORTED",
+      `Unsupported transcript header schema_version ${Number.isInteger(header?.schema_version) ? header.schema_version : "(invalid)"}. Only v2 is supported. Select a new session.`,
+    );
   }
+  assertSchema(validateHeaderV2Schema, header, "header");
   const participantIds = header.participants.map((participant) => participant.participant_id);
   if (new Set(participantIds).size !== participantIds.length) {
     throw new PersistedValidationError("HEADER_PARTICIPANT_DUPLICATE", "participant_id values must be unique");
@@ -475,13 +336,8 @@ export function assertExchange(exchange, header = undefined) {
       `exchange dialect '${exchange?.schema_version}' does not match header dialect '${header.schema_version}'`,
     );
   }
-  const version = exchange?.schema_version;
-  if (version === 2) {
-    assertSchema(validateExchangeV2Schema, exchange, "exchange");
-    assertInvocationDescriptor(exchange.invocation_descriptor);
-  } else {
-    assertSchema(validateExchangeSchema, exchange, "exchange");
-  }
+  assertSchema(validateExchangeV2Schema, exchange, "exchange");
+  assertInvocationDescriptor(exchange.invocation_descriptor);
 
   const started = Date.parse(exchange.exchange_start);
   const ended = Date.parse(exchange.exchange_end);
@@ -615,21 +471,10 @@ export function assertExchange(exchange, header = undefined) {
   return exchange;
 }
 
-export function assertAcceptanceWalRow(row, expectedDialect = undefined) {
-  if (expectedDialect !== undefined && row?.schema_version !== expectedDialect) {
-    throw new PersistedValidationError(
-      "ACCEPTANCE_WAL_DIALECT_MISMATCH",
-      `acceptance WAL row dialect '${row?.schema_version}' does not match ledger dialect '${expectedDialect}'`,
-    );
-  }
-  const version = row?.schema_version;
-  if (version === 2) {
-    assertSchema(validateAcceptanceWalV2Schema, row, "acceptance_wal");
-    if (row.record_type === "exchange_acceptance" || row.record_type === "exchange_terminal_marker") {
-      assertInvocationDescriptor(row.invocation_descriptor);
-    }
-  } else {
-    assertSchema(validateAcceptanceWalSchema, row, "acceptance_wal");
+export function assertAcceptanceWalRow(row) {
+  assertSchema(validateAcceptanceWalV2Schema, row, "acceptance_wal");
+  if (row.record_type === "exchange_acceptance" || row.record_type === "exchange_terminal_marker") {
+    assertInvocationDescriptor(row.invocation_descriptor);
   }
   if (row.record_type === "exchange_acceptance") {
     if (sha256Utf8(row.prompt.text) !== row.prompt.sha256) {

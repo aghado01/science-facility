@@ -255,6 +255,12 @@ test("restart recovery terminalizes accepted work exactly once", async (t) => {
 
   const recovered = await TranscriptStore.openWritable({ workspaceRoot: root, sessionId: "recover-acceptance" });
   const exchange = await recovered.select({ kind: "exchange", exchangeId: acceptance.exchange_id });
+  const wal = (await fs.readFile(recovered.walPath, "utf8")).trimEnd().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(wal.map((row) => row.record_type), ["exchange_acceptance", "exchange_terminal_marker"]);
+  for (const row of [exchange, ...wal]) {
+    assert.equal(row.schema_version, 2);
+    assert.deepEqual(row.invocation_descriptor, acceptance.invocation_descriptor);
+  }
   assert.equal(exchange.status, "interrupted");
   assert.equal(exchange.outcome.code, "SERVER_RESTART_RECOVERY");
   assert.equal(exchange.trace.complete, false);
@@ -756,7 +762,7 @@ test("v2 ledgers persist header-pinned v2 rows, copy invocation_descriptor, and 
   await store.close();
 });
 
-test("legacy v1 ledgers remain readable and recoverable in v1 dialect but reject new acceptance with TRANSCRIPT_UPGRADE_REQUIRED", async (t) => {
+test("both open modes reject a pending v1 ledger without changing either file", async (t) => {
   const root = await tempWorkspace(t);
   const probe = new TranscriptStore({ workspaceRoot: root, sessionId: "legacy-v1" });
   await fs.mkdir(probe.dirPath, { recursive: true });
@@ -797,35 +803,20 @@ test("legacy v1 ledgers remain readable and recoverable in v1 dialect but reject
   // Compute exact sha256 for "Legacy prompt" via store helper.
   const { sha256Utf8 } = await import("../src/schema-validation.js");
   v1Acceptance.prompt.sha256 = sha256Utf8(v1Acceptance.prompt.text);
-  await fs.writeFile(probe.filePath, `${JSON.stringify(v1Header)}\n`, "utf8");
-  await fs.writeFile(probe.walPath, `${JSON.stringify(v1Acceptance)}\n`, "utf8");
-
-  // Writable open must recover the pending v1 acceptance in v1 dialect (not v2).
-  const store = await TranscriptStore.openWritable({ workspaceRoot: root, sessionId: "legacy-v1" });
-  const header = await store.readHeader();
-  assert.equal(header.schema_version, 1);
-  const recovered = await store.select({ kind: "exchange", exchangeId: "xid-legacy-1" });
-  assert.equal(recovered.schema_version, 1);
-  assert.equal(recovered.status, "interrupted");
-  assert.equal(recovered.invocation_descriptor, undefined);
-
-  // New acceptance on a v1 ledger must fail with TRANSCRIPT_UPGRADE_REQUIRED.
-  await assert.rejects(
-    () => store.acceptExchange(acceptanceInput()),
-    { code: "TRANSCRIPT_UPGRADE_REQUIRED" },
-  );
-
-  // Same-dialect v1 reconciliation remains permitted.
-  const [notice] = store.getRecoveryNotices();
-  assert.ok(notice);
-  const reconciled = await store.reconcileQuarantine({
-    conversationKey: notice.conversation_key,
-    exchangeId: notice.exchange_id,
-    expected: { reason: notice.reason, observedAt: notice.observed_at },
-    basis: { kind: "operator_attested_native_stop", evidenceRef: "operator:verified-v1-stop" },
-  });
-  assert.equal(reconciled.schema_version, 1);
-  await store.close();
+  // Deliberately omit the final LF so even framing repair would change the bytes.
+  const transcript = Buffer.from(JSON.stringify(v1Header));
+  const wal = Buffer.from(JSON.stringify(v1Acceptance));
+  await fs.writeFile(probe.filePath, transcript);
+  await fs.writeFile(probe.walPath, wal);
+  for (const open of [TranscriptStore.openReadOnly, TranscriptStore.openWritable]) {
+    await assert.rejects(open({ workspaceRoot: root, sessionId: probe.sessionId }), {
+      code: "TRANSCRIPT_VERSION_UNSUPPORTED",
+      message: /schema_version 1.*Only v2/,
+    });
+    assert.deepEqual(await fs.readFile(probe.filePath), transcript);
+    assert.deepEqual(await fs.readFile(probe.walPath), wal);
+    await assert.rejects(fs.access(probe.lockPath), { code: "ENOENT" });
+  }
 });
 
 test("cross-dialect rows under a v2 header fail closed", async (t) => {
@@ -856,6 +847,6 @@ test("cross-dialect rows under a v2 header fail closed", async (t) => {
 
   await assert.rejects(
     () => TranscriptStore.openReadOnly({ workspaceRoot: root, sessionId: "cross-dialect" }),
-    { code: "ACCEPTANCE_WAL_DIALECT_MISMATCH" },
+    { code: "ACCEPTANCE_WAL_SCHEMA_INVALID" },
   );
 });

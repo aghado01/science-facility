@@ -43,12 +43,12 @@ export const TRACE_REF = "traces/test-session/xid-test.trace";
 export function validHeader(overrides = {}) {
   return {
     record_type: "transcript_header",
-    schema_version: 1,
+    schema_version: 2,
     transcript_id: "trn-test",
     created_at: "2026-08-14T12:00:00.000Z",
     schemas: {
-      header: "urn:science-facility:para-agent:schema:transcript-header:1",
-      exchange: "urn:science-facility:para-agent:schema:transcript-exchange:1",
+      header: "urn:science-facility:para-agent:schema:transcript-header:2",
+      exchange: "urn:science-facility:para-agent:schema:transcript-exchange:2",
     },
     producer: { name: "para-agent", version: "0.1.0" },
     session: { session_id: "test-session" },
@@ -88,7 +88,8 @@ export function validExchange(overrides = {}) {
   const reply = "The proof is sound.";
   return {
     record_type: "transcript_exchange",
-    schema_version: 1,
+    schema_version: 2,
+    invocation_descriptor: validInvocationDescriptor(),
     exchange_id: "xid-test",
     exchange_index: 0,
     exchange_start: "2026-08-14T12:00:00.000Z",
