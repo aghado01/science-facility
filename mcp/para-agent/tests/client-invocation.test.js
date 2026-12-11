@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { ClientIntegrationError } from "../src/client-integration/errors.js";
 import {
@@ -26,8 +25,6 @@ import {
   scavengePromptCarriers,
 } from "../src/client-integration/scavenger.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const fixtureRoot = path.join(here, "fixtures", "client-integration", "invocation");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const securityOps = {
   validateRoot: async () => true,
@@ -280,7 +277,6 @@ test("READINESS-BOUNDED: required probes yield a closed all-dimension safe proje
       passingProbe("executable", { available: true }),
       {
         ...passingProbe("version", { version: "unused" }, "version_output"),
-        request: { fixture: "version-ok.json" },
         parse: ({ stdout }) => {
           const value = parseStrictJsonObject(stdout, {
             allowedKeys: ["available", "version"],
@@ -291,11 +287,9 @@ test("READINESS-BOUNDED: required probes yield a closed all-dimension safe proje
       },
       passingProbe("capabilities", { capabilities: ["web.disabled", "tools.disabled"] }),
     ],
-    executor: async ({ request }) => {
-      observedRequests.push(request);
-      const stdout = request.fixture
-        ? await fs.readFile(path.join(fixtureRoot, request.fixture))
-        : Buffer.alloc(0);
+    executor: async ({ dimension }) => {
+      observedRequests.push(dimension);
+      const stdout = dimension === "version" ? Buffer.from('{"available":true,"version":"1.2.3"}') : Buffer.alloc(0);
       return { exitCode: 0, stdout, stderr: Buffer.from("private diagnostic") };
     },
   });
@@ -306,7 +300,7 @@ test("READINESS-BOUNDED: required probes yield a closed all-dimension safe proje
   assert.equal(report.authentication.state, "not_applicable");
   assert.equal(Object.keys(report).length, 10);
   assert.equal(JSON.stringify(report).includes("private diagnostic"), false);
-  assert.equal(observedRequests.length, 3);
+  assert.deepEqual(observedRequests, ["executable", "version", "capabilities"]);
 });
 
 test("READINESS-FAIL-CLOSED: required unknown, timeout, malformed output, and unsafe facts are typed", async (t) => {
@@ -327,12 +321,13 @@ test("READINESS-FAIL-CLOSED: required unknown, timeout, malformed output, and un
       integrationRevision: "integration-r1",
       requiredDimensions: ["executable"],
       probes: [{ ...passingProbe("executable", { available: true }), timeoutMs: 5 }],
+      defaultTeardownTimeoutMs: 10,
       executor: async () => new Promise(() => {}),
     }), { code: "READINESS_TIMEOUT" });
   });
 
   await t.test("strict JSON rejects undeclared output", async () => {
-    const raw = await fs.readFile(path.join(fixtureRoot, "version-extra.json"));
+    const raw = Buffer.from('{"available":true,"version":"1.2.3","private_path":"forbidden"}');
     assert.throws(() => parseStrictJsonObject(raw, {
       allowedKeys: ["available", "version"],
       requiredKeys: ["available", "version"],

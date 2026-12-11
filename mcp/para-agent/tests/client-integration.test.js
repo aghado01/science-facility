@@ -1,11 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-import { ClientConfigProvider } from "../src/client-integration/config-provider.js";
+import { validRegistry } from "./support/client-registry.js";
 import {
   compileClientEnvironment,
   assertEnvironmentBackend,
@@ -20,72 +16,31 @@ import {
   preparePromptCarrier,
   materializePromptCarrier,
 } from "../src/client-integration/carrier.js";
-import { ClientRegistry } from "../src/client-integration/registry.js";
 import { resolveWorkspace } from "../src/client-integration/workspace.js";
 import { runReadiness } from "../src/client-integration/readiness.js";
-
-const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURE_ROOT = path.join(TEST_DIR, "fixtures", "client-integration", "registry");
-const VALID_ROOT = path.join(FIXTURE_ROOT, "valid");
 
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-async function readJson(file) {
-  return JSON.parse(await fs.readFile(file, "utf8"));
-}
-
-async function fakeRegistry() {
-  const provider = new ClientConfigProvider({ configRoot: VALID_ROOT });
-  const snapshot = await provider.load();
-  const adapter = await readJson(path.join(VALID_ROOT, "adapters", "fake-client.json"));
-  return {
-    snapshot,
-    registry: new ClientRegistry(snapshot, { adapterProfiles: [adapter] }),
-  };
-}
-
-function workspaceOps(root) {
-  return {
-    lstat: async (candidate) => ({
-      isSymbolicLink: () => false,
-      isDirectory: () => true,
-      isReparsePoint: () => false,
-      isFile: () => false,
-      dev: 1,
-      ino: 1,
-    }),
-    realpath: async (candidate) => {
-      if (candidate === root || candidate.startsWith(`${root}${path.win32.sep}`)) return candidate;
-      return candidate;
-    },
-  };
-}
-
-function parentEnvironment() {
-  return {
-    PATH: "/tmp/fake-bin",
-    PARA_FAKE_TOKEN: "private-token",
-  };
-}
-
 test("CLIENT-INTEGRATION-PIPELINE: fake delegate resolution compiles immutable plan and safe descriptor", async () => {
-  const { registry } = await fakeRegistry();
+  const { registry } = await validRegistry();
   const resolved = registry.resolve({ application: "fake-client", sessionProfile: "restricted" });
 
   const workspace = await resolveWorkspace({
     workspace: resolved.hostBinding.workspaces[0],
     platform: "win32",
-    fsOps: workspaceOps(resolved.hostBinding.workspaces[0].root),
-    inspectReparse: () => ({ state: "passed" }),
+    fsOps: {
+      lstat: async () => ({ isDirectory: () => true, isReparsePoint: () => false }),
+      realpath: async (candidate) => candidate,
+    },
   });
 
   const environment = compileClientEnvironment({
     integrationEnvironment: resolved.integration.environment,
     hostEnvironment: resolved.hostBinding.environment,
     sessionEnvironment: resolved.sessionProfile.environment,
-    parentEnvironment: parentEnvironment(),
+    parentEnvironment: { PATH: "/tmp/fake-bin", PARA_FAKE_TOKEN: "private-token" },
     platform: "win32",
   });
   const envWithProof = assertEnvironmentBackend(environment, {
@@ -101,11 +56,7 @@ test("CLIENT-INTEGRATION-PIPELINE: fake delegate resolution compiles immutable p
   const compiled = compileInvocationRecipe({
     resolved,
     environmentResult: envWithProof,
-    workspaceResult: {
-      private: { cwd: workspace.private.cwd },
-      descriptor: workspace.descriptor,
-      readiness_facts: workspace.readiness_facts,
-    },
+    workspaceResult: workspace,
     policyResult: policy,
   });
 
@@ -174,6 +125,6 @@ test("CLIENT-INTEGRATION-PIPELINE: fake delegate resolution compiles immutable p
   assert.equal(Object.isFrozen(descriptor), true);
 
   const publicText = JSON.stringify(descriptor);
-  assert.equal(publicText.includes("D:\\fake-client\\fake-client.exe"), false);
+  assert.equal(publicText.includes(JSON.stringify(plan.executable)), false);
   assert.equal(publicText.includes("private-token"), false);
 });

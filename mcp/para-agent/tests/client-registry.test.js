@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { FIXTURE_ROOT, VALID_ROOT, validAdapter, validRegistry } from "./support/client-registry.js";
 
 import { AdapterEngine } from "../src/adapters.js";
 import {
@@ -15,9 +15,6 @@ import {
 } from "../src/client-integration/errors.js";
 import { ClientRegistry } from "../src/client-integration/registry.js";
 
-const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURE_ROOT = path.join(TEST_DIR, "fixtures", "client-integration", "registry");
-const VALID_ROOT = path.join(FIXTURE_ROOT, "valid");
 const MISSING_HOST_ROOT = path.join(FIXTURE_ROOT, "missing-host");
 
 async function readJson(file) {
@@ -30,17 +27,6 @@ async function validValues() {
     hostBindings: [await readJson(path.join(VALID_ROOT, "host-bindings", "fake-client-host.json"))],
     sessionProfiles: [await readJson(path.join(VALID_ROOT, "session-profiles", "restricted.json"))],
   };
-}
-
-async function validAdapter() {
-  return readJson(path.join(VALID_ROOT, "adapters", "fake-client.json"));
-}
-
-async function validRegistry() {
-  const provider = new ClientConfigProvider({ configRoot: VALID_ROOT });
-  const snapshot = await provider.load();
-  const adapter = await validAdapter();
-  return { provider, snapshot, adapter, registry: new ClientRegistry(snapshot, { adapterProfiles: [adapter] }) };
 }
 
 test("strict JSON Schema 2020-12 provider and fake adapter fixtures load together", async () => {
@@ -146,6 +132,7 @@ test("declared revisions are immutable across atomic replace and identical reloa
 });
 
 test("schema and semantic invalidity reject closed fields, unsafe values, and carrier mismatch", async () => {
+  const provider = new ClientConfigProvider();
   const base = await validValues();
   const cases = [
     (value) => { value.integrations[0].policy.dimensions.access.values = [false, true]; },
@@ -165,12 +152,12 @@ test("schema and semantic invalidity reject closed fields, unsafe values, and ca
   for (const mutate of cases) {
     const value = structuredClone(base);
     mutate(value);
-    await assert.rejects(new ClientConfigProvider().replace(value), { code: "CLIENT_CONFIG_INVALID" });
+    await assert.rejects(provider.replace(value), { code: "CLIENT_CONFIG_INVALID" });
   }
 
   const badTemplate = structuredClone(base);
   badTemplate.integrations[0].surfaces["managed-pane"].modes.console.carrier.arg_template = ["--prompt-file"];
-  await assert.rejects(new ClientConfigProvider().replace(badTemplate), {
+  await assert.rejects(provider.replace(badTemplate), {
     code: "CLIENT_CONFIG_INVALID",
     safeDetails: { configuration_kind: "integration_profile", reason: "carrier_stdio_mismatch" },
   });
@@ -179,13 +166,14 @@ test("schema and semantic invalidity reject closed fields, unsafe values, and ca
   const managedMode = managedStdin.integrations[0].surfaces["managed-pane"].modes.console;
   managedMode.carrier = { kind: "stdin_utf8" };
   managedMode.stdio.prompt = "stdin";
-  await assert.rejects(new ClientConfigProvider().replace(managedStdin), {
+  await assert.rejects(provider.replace(managedStdin), {
     code: "CLIENT_CONFIG_INVALID",
     safeDetails: { configuration_kind: "integration_profile", reason: "backend_carrier_mismatch" },
   });
 });
 
 test("argv templates reject empty, ill-formed, NUL, and unknown placeholder tokens atomically", async () => {
+  const provider = new ClientConfigProvider();
   const base = await validValues();
   const mutations = [
     (value) => { value.integrations[0].surfaces.delegate.modes.headless.fixed_args = [""]; },
@@ -207,11 +195,12 @@ test("argv templates reject empty, ill-formed, NUL, and unknown placeholder toke
   for (const mutate of mutations) {
     const value = structuredClone(base);
     mutate(value);
-    await assert.rejects(new ClientConfigProvider().replace(value), { code: "CLIENT_CONFIG_INVALID" });
+    await assert.rejects(provider.replace(value), { code: "CLIENT_CONFIG_INVALID" });
   }
 });
 
 test("host private paths are concrete absolute paths for their declared platform", async () => {
+  const provider = new ClientConfigProvider();
   const base = await validValues();
   const mutations = [
     (value) => { value.hostBindings[0].executable.path = "fake-client.exe"; },
@@ -224,7 +213,7 @@ test("host private paths are concrete absolute paths for their declared platform
   for (const mutate of mutations) {
     const value = structuredClone(base);
     mutate(value);
-    await assert.rejects(new ClientConfigProvider().replace(value), { code: "CLIENT_CONFIG_INVALID" });
+    await assert.rejects(provider.replace(value), { code: "CLIENT_CONFIG_INVALID" });
   }
 
   const posix = structuredClone(base);
@@ -232,7 +221,7 @@ test("host private paths are concrete absolute paths for their declared platform
   posix.hostBindings[0].executable.path = "/opt/fake-client/bin/fake-client";
   posix.hostBindings[0].workspaces[0].root = "/srv/fake-workspace";
   posix.hostBindings[0].runtime.prompt_file_root = "/var/run/fake-client/prompts";
-  const snapshot = await new ClientConfigProvider().replace(posix);
+  const snapshot = await provider.replace(posix);
   assert.equal(snapshot.host_bindings[0].platform, "linux");
 });
 
@@ -240,7 +229,7 @@ test("host binding is optional at load and resolves as typed unavailability", as
   const provider = new ClientConfigProvider({ configRoot: MISSING_HOST_ROOT });
   const snapshot = await provider.load();
   assert.deepEqual(snapshot.host_bindings, []);
-  const registry = new ClientRegistry(snapshot, { adapterProfiles: [await validAdapter()] });
+  const registry = new ClientRegistry(snapshot, { adapterProfiles: [validAdapter()] });
   assert.throws(
     () => registry.resolve({ application: "fake-client", sessionProfile: "restricted" }),
     (error) => error instanceof ClientIntegrationError
@@ -282,7 +271,7 @@ test("registry resolves deterministic fake selections and exact version intersec
   const unpinnedValues = await validValues();
   delete unpinnedValues.hostBindings[0].executable.expected_version;
   const unpinnedSnapshot = await new ClientConfigProvider().replace(unpinnedValues);
-  const unpinned = new ClientRegistry(unpinnedSnapshot, { adapterProfiles: [await validAdapter()] });
+  const unpinned = new ClientRegistry(unpinnedSnapshot, { adapterProfiles: [validAdapter()] });
   assert.deepEqual(
     unpinned.resolve({ application: "fake-client", sessionProfile: "restricted" }).supportedVersions,
     ["1.0.0-fixture", "2.0.0-fixture", "9.9.9-unsupported"],
@@ -294,7 +283,7 @@ test("omitted version pins launch the current executable and keep adapter eviden
   delete values.integrations[0].executable.supported_versions;
   delete values.hostBindings[0].executable.expected_version;
   const snapshot = await new ClientConfigProvider().replace(values);
-  const adapter = await validAdapter();
+  const adapter = validAdapter();
   adapter.application.verified_versions = ["0.0.0-incompatible"];
   const registry = new ClientRegistry(snapshot, { adapterProfiles: [adapter] });
   const selected = registry.resolve({ application: "fake-client", sessionProfile: "restricted" });
@@ -334,7 +323,7 @@ test("prompt-file selection requires the private host runtime root while stdin d
   const values = await validValues();
   delete values.hostBindings[0].runtime;
   const snapshot = await new ClientConfigProvider().replace(values);
-  const registry = new ClientRegistry(snapshot, { adapterProfiles: [await validAdapter()] });
+  const registry = new ClientRegistry(snapshot, { adapterProfiles: [validAdapter()] });
   assert.equal(
     registry.resolve({ application: "fake-client", sessionProfile: "restricted" }).modeProfile.carrier.kind,
     "stdin_utf8",
@@ -373,7 +362,7 @@ test("unknown application, session, and workspace use distinct safe failures", a
 test("registry initialization rejects adapter identity, verification, and version incompatibility", async () => {
   const provider = new ClientConfigProvider({ configRoot: VALID_ROOT });
   const snapshot = await provider.load();
-  const adapter = await validAdapter();
+  const adapter = validAdapter();
 
   const forgedRevision = structuredClone(snapshot);
   forgedRevision.revision = "0".repeat(64);

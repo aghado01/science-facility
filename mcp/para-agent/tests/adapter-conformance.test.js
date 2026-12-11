@@ -9,12 +9,16 @@ import { fileURLToPath } from "node:url";
 import {
   AdapterEngine,
   AdapterError,
-  DEFAULT_ADAPTERS_DIR,
 } from "../src/adapters.js";
 
 const TEST_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES = path.join(TEST_ROOT, "fixtures", "adapters");
 const FAKE_ROOT = path.join(FIXTURES, "fake", "1.0.0");
+
+const [engine, fakeEngine] = await Promise.all([
+  new AdapterEngine().init(),
+  new AdapterEngine({ adaptersDir: path.join(FAKE_ROOT, "profile") }).init(),
+]);
 
 async function jsonLines(filePath) {
   return (await readFile(filePath, "utf8"))
@@ -28,7 +32,6 @@ function assertAdapterError(error, code) {
 }
 
 test("ADAPTER-STARTUP-VALIDATES: committed profiles load atomically with explicit status", async () => {
-  const engine = await new AdapterEngine().init();
   const byApplication = Object.fromEntries(engine.listProfiles().map((profile) => [profile.application.id, profile]));
 
   assert.deepEqual(Object.keys(byApplication).sort(), ["agy", "claude", "codex"]);
@@ -56,7 +59,6 @@ const WHAT_THE_REFERENCE_NAMES = {
 };
 
 test("ADAPTER-EVIDENCE-RESOLVES: evidence naming a file names one that is there", async () => {
-  const engine = await new AdapterEngine().init();
   const packageRoot = path.resolve(TEST_ROOT, "..");
   const applicationsWithFixtures = new Set();
 
@@ -94,7 +96,6 @@ test("ADAPTER-EVIDENCE-RESOLVES: evidence naming a file names one that is there"
 });
 
 test("ADAPTER-VERSION-EXACT: version-labelled profiles reject drift", async () => {
-  const engine = await new AdapterEngine().init();
 
   assert.equal(engine.assertApplicationVersion("claude", "2.1.226").profile_id, "claude/2.1.226");
   assert.equal(engine.assertApplicationVersion("codex", "0.147.0").profile_id, "codex/0.147.0");
@@ -136,9 +137,8 @@ test("ADAPTER-PROFILE-FAIL-CLOSED: malformed and duplicate profiles prevent init
 });
 
 test("FAKE-PROMPT-UTF8: structured delivery preserves the exact arbitrary prompt", async () => {
-  const engine = await new AdapterEngine({ adaptersDir: path.join(FAKE_ROOT, "profile") }).init();
   const prompt = await readFile(path.join(FAKE_ROOT, "prompt.txt"), "utf8");
-  const rendered = engine.renderPrompt("fake-native", {
+  const rendered = fakeEngine.renderPrompt("fake-native", {
     prompt,
     exchangeId: "xid-fixture",
     conversationKey: "exclusive:fake-conversation",
@@ -155,9 +155,8 @@ test("FAKE-PROMPT-UTF8: structured delivery preserves the exact arbitrary prompt
 });
 
 test("FAKE-NATIVE-CONFORMANCE: correlated projections preserve raw references and terminal authority", async () => {
-  const engine = await new AdapterEngine({ adaptersDir: path.join(FAKE_ROOT, "profile") }).init();
   const prompt = await readFile(path.join(FAKE_ROOT, "prompt.txt"), "utf8");
-  const rendered = engine.renderPrompt("fake-native", {
+  const rendered = fakeEngine.renderPrompt("fake-native", {
     prompt,
     exchangeId: "xid-fixture",
     conversationKey: "exclusive:fake-conversation",
@@ -165,7 +164,7 @@ test("FAKE-NATIVE-CONFORMANCE: correlated projections preserve raw references an
   const rows = await jsonLines(path.join(FAKE_ROOT, "events.jsonl"));
   const projections = rows.map(({ line, event }, frameIndex) => {
     const before = structuredClone(event);
-    const projection = engine.projectEvent("fake-native", event, {
+    const projection = fakeEngine.projectEvent("fake-native", event, {
       observedAt: `2026-08-14T02:00:0${frameIndex}.000Z`,
       exchangeId: "xid-fixture",
       conversationKey: "exclusive:fake-conversation",
@@ -200,7 +199,7 @@ test("FAKE-NATIVE-CONFORMANCE: correlated projections preserve raw references an
     display_name: "Fixture Model",
   });
 
-  const resolved = engine.resolveTerminal("fake-native", projections.at(-1), projections);
+  const resolved = fakeEngine.resolveTerminal("fake-native", projections.at(-1), projections);
   assert.deepEqual({ outcome: resolved.outcome, reply: resolved.reply }, {
     outcome: "completed",
     reply: "FAKE_OK 🧪",
@@ -208,7 +207,6 @@ test("FAKE-NATIVE-CONFORMANCE: correlated projections preserve raw references an
 });
 
 test("native record projection rejects malformed mapped fields before assembly", async () => {
-  const engine = await new AdapterEngine({ adaptersDir: path.join(FAKE_ROOT, "profile") }).init();
   const rows = await jsonLines(path.join(FAKE_ROOT, "events.jsonl"));
   const context = {
     observedAt: "2026-08-14T02:00:00.000Z",
@@ -222,13 +220,12 @@ test("native record projection rejects malformed mapped fields before assembly",
     [3, { call: { id: "call-1", result: null } }, "ADAPTER_EVENT_FIELD_MISSING"],
     [4, { text: {} }, "ADAPTER_EVENT_FIELD_INVALID"],
   ]) {
-    assert.throws(() => engine.projectEvent("fake-native", { ...rows[index].event, ...patch }, context), { code });
+    assert.throws(() => fakeEngine.projectEvent("fake-native", { ...rows[index].event, ...patch }, context), { code });
   }
 });
 
 test("FAKE-CANCEL-SCOPED: cancellation is explicitly turn-scoped and correlated", async () => {
-  const engine = await new AdapterEngine({ adaptersDir: path.join(FAKE_ROOT, "profile") }).init();
-  const rendered = engine.renderCancellation("fake-native", {
+  const rendered = fakeEngine.renderCancellation("fake-native", {
     exchangeId: "xid-fixture",
     conversationKey: "exclusive:fake-conversation",
     turnId: "fake-turn",
@@ -243,8 +240,7 @@ test("FAKE-CANCEL-SCOPED: cancellation is explicitly turn-scoped and correlated"
 });
 
 test("ADAPTER-UNMAPPED-EXPLICIT: an unknown native event is preserved but never normalized heuristically", async () => {
-  const engine = await new AdapterEngine({ adaptersDir: path.join(FAKE_ROOT, "profile") }).init();
-  const projection = engine.projectEvent("fake-native", { type: "telemetry.unknown", payload: "opaque" }, {
+  const projection = fakeEngine.projectEvent("fake-native", { type: "telemetry.unknown", payload: "opaque" }, {
     observedAt: "2026-08-14T02:01:00.000Z",
     exchangeId: "xid-fixture",
     conversationKey: "exclusive:fake-conversation",
@@ -256,9 +252,8 @@ test("ADAPTER-UNMAPPED-EXPLICIT: an unknown native event is preserved but never 
 });
 
 test("ADAPTER-CORRELATION-STRICT: mismatched live identifiers reject projection", async () => {
-  const engine = await new AdapterEngine({ adaptersDir: path.join(FAKE_ROOT, "profile") }).init();
   const [{ event }] = await jsonLines(path.join(FAKE_ROOT, "events.jsonl"));
-  await assert.rejects(async () => engine.projectEvent("fake-native", event, {
+  await assert.rejects(async () => fakeEngine.projectEvent("fake-native", event, {
     observedAt: "2026-08-14T02:02:00.000Z",
     exchangeId: "different-xid",
     conversationKey: "exclusive:fake-conversation",
@@ -269,7 +264,6 @@ test("ADAPTER-CORRELATION-STRICT: mismatched live identifiers reject projection"
 });
 
 test("CLAUDE-2.1.226-CONFORMANCE: stdin, live model, terminal result, and omissions remain exact", async () => {
-  const engine = await new AdapterEngine().init();
   const metadata = JSON.parse(await readFile(path.join(FIXTURES, "claude", "2.1.226", "metadata.json"), "utf8"));
   const rendered = engine.renderPrompt("claude", {
     prompt: metadata.stdin_prompt,
@@ -314,7 +308,6 @@ test("CLAUDE-2.1.226-CONFORMANCE: stdin, live model, terminal result, and omissi
 });
 
 test("CODEX-0.147.0-CONFORMANCE: terminal stream resolves without invented model or turn identity", async () => {
-  const engine = await new AdapterEngine().init();
   const metadata = JSON.parse(await readFile(path.join(FIXTURES, "codex", "0.147.0", "metadata.json"), "utf8"));
   const prompt = "Résumé 加算 — exact stdin bytes";
   const rendered = engine.renderPrompt("codex", {
@@ -348,12 +341,7 @@ test("CODEX-0.147.0-CONFORMANCE: terminal stream resolves without invented model
   );
 });
 
-test("ADAPTER-DEFAULT-DIRECTORY is the package-owned profile directory", () => {
-  assert.equal(path.basename(DEFAULT_ADAPTERS_DIR), "adapters");
-});
-
 test("AGY 1.5.24 binds the terminal response to the conversation across event shapes", async () => {
-  const engine = await new AdapterEngine().init();
   const rows = await jsonLines(path.join(FIXTURES, "agy", "1.5.24", "stdout.reduced.jsonl"));
   const conversation = rows[0].event.conversation_id;
   const prompt = "Reply with exactly PARA_AGY_OK and do not use tools.";

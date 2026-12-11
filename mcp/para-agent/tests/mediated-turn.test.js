@@ -1,4 +1,4 @@
-import test from "node:test";
+import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -9,7 +9,7 @@ import { ExchangeAssembler } from "../src/assembler.js";
 import { ConversationGate } from "../src/conversation-gate.js";
 import { MediatedTurnError, MediatedTurnService } from "../src/mediated-turn.js";
 import { assertExchange } from "../src/schema-validation.js";
-import { ClientConfigProvider, ClientRegistry } from "../src/client-integration/index.js";
+import { ClientConfigProvider, ClientRegistry, runReadiness } from "../src/client-integration/index.js";
 import { createLocalHostBinding } from "../src/client-integration/default-config.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -22,9 +22,12 @@ function testClock() {
   return () => new Date(value++);
 }
 
-async function adapterEngine() {
-  return new AdapterEngine({ adaptersDir: fakeAdapterDir, schemaPath: DEFAULT_ADAPTER_SCHEMA }).init();
-}
+let engine;
+let clientRegistry;
+before(async () => {
+  engine = await new AdapterEngine({ adaptersDir: fakeAdapterDir, schemaPath: DEFAULT_ADAPTER_SCHEMA }).init();
+  clientRegistry = await fakeRegistry(engine);
+});
 
 async function fakeRegistry(engine) {
   const provider = new ClientConfigProvider();
@@ -101,21 +104,6 @@ async function fakeRegistry(engine) {
     sessionProfiles: [sessionProfile],
   });
   return new ClientRegistry(snapshot, { adapterProfiles: engine.listProfiles() });
-}
-
-function syntheticReadinessFor(integrationRevision, version, workingDirectoryId) {
-  return {
-    executable: { state: "passed", evidence_kind: "host_binding", integration_revision: integrationRevision, available: true },
-    version: { state: "passed", evidence_kind: "cli_probe", integration_revision: integrationRevision, version },
-    configuration: { state: "not_applicable", evidence_kind: "profile_declaration", integration_revision: integrationRevision },
-    authentication: { state: "unknown", evidence_kind: "profile_declaration", integration_revision: integrationRevision },
-    capabilities: { state: "not_applicable", evidence_kind: "profile_declaration", integration_revision: integrationRevision },
-    environment_sources: { state: "passed", evidence_kind: "environment_compiler", integration_revision: integrationRevision, required_count: 0, resolved_count: 0 },
-    environment_exact: { state: "passed", evidence_kind: "environment_compiler", integration_revision: integrationRevision, exact: true },
-    workspace: { state: "passed", evidence_kind: "workspace_resolver", integration_revision: integrationRevision, working_directory_id: workingDirectoryId },
-    prompt_carrier: { state: "passed", evidence_kind: "carrier_check", integration_revision: integrationRevision, kind: "stdin_utf8" },
-    backend: { state: "passed", evidence_kind: "backend_check", integration_revision: integrationRevision, kind: "process" },
-  };
 }
 
 class MemoryStore {
@@ -348,7 +336,12 @@ function emitJsonl(call, events, { split = true } = {}) {
   return raw;
 }
 
-async function harness(handler, {
+function completeTurn(call) {
+  const delivery = JSON.parse(call.prompt);
+  return transportResult("completed", emitJsonl(call, completedEvents(delivery)));
+}
+
+function harness(handler, {
   gate = new ConversationGate(),
   assembler = new ExchangeAssembler(),
   clock = testClock(),
@@ -360,8 +353,6 @@ async function harness(handler, {
   const nativeClient = new ScenarioNativeClient(handler);
   let factoryCalls = 0;
   let storeCalls = 0;
-  const engine = await adapterEngine();
-  const clientRegistry = await fakeRegistry(engine);
   const service = new MediatedTurnService({
     adapterEngine: engine,
     clientRegistry,
@@ -375,11 +366,14 @@ async function harness(handler, {
     clock,
     parentEnvironment: () => ({ PATH: process.env.PATH ?? "C:\\Windows\\System32" }),
     inspectReparse: () => "passed",
-    readinessEvaluator: readinessEvaluator ?? (async ({ resolved, staticEvidence }) => syntheticReadinessFor(
-      resolved.integration.revision,
-      preflightVersion,
-      staticEvidence.workspace.facts.working_directory_id,
-    )),
+    readinessEvaluator: readinessEvaluator ?? (({ recipe, resolved, staticEvidence }) => runReadiness({
+      integrationRevision: resolved.integration.revision,
+      requiredDimensions: recipe.readiness.requiredDimensions,
+      staticEvidence: {
+        ...staticEvidence,
+        version: { state: "passed", evidenceKind: "fixture", facts: { version: preflightVersion } },
+      },
+    })),
     traceSinkFactory: async ({ exchangeId, adapter }) => {
       factoryCalls++;
       const sink = new MemoryTraceSink({ exchangeId, adapter });
@@ -401,16 +395,16 @@ async function harness(handler, {
 async function errorOf(promise) {
   try {
     await promise;
-    assert.fail("expected delegation to fail");
   } catch (error) {
     return error;
   }
+  assert.fail("expected delegation to fail");
 }
 
 test("completed mediation preserves exact prompt, native bytes, source refs, and live provenance", async () => {
   let raw;
   let renderedDelivery;
-  const h = await harness(async (call) => {
+  const h = harness(async (call) => {
     renderedDelivery = JSON.parse(call.prompt.trim());
     raw = emitJsonl(call, completedEvents(renderedDelivery));
     return transportResult("completed", raw, {
@@ -458,10 +452,7 @@ test("post-commit result construction failure preserves the terminal exchange an
       throw new Error("synthetic post-commit result construction failure");
     },
   };
-  const h = await harness(async (call) => {
-    const delivery = JSON.parse(call.prompt.trim());
-    return transportResult("completed", emitJsonl(call, completedEvents(delivery)));
-  }, { assembler });
+  const h = harness(completeTurn, { assembler });
 
   const error = await errorOf(h.service.delegate({
     handle: "agent-egress-failure:0.0",
@@ -479,10 +470,7 @@ test("post-commit result construction failure preserves the terminal exchange an
 });
 
 test("a self-consistent but wrong commit receipt is ambiguous and cannot authorize MCP egress", async () => {
-  const h = await harness(async (call) => {
-    const delivery = JSON.parse(call.prompt.trim());
-    return transportResult("completed", emitJsonl(call, completedEvents(delivery)));
-  });
+  const h = harness(completeTurn);
   const commitExchange = h.store.commitExchange.bind(h.store);
   h.store.commitExchange = async (payload) => {
     const result = await commitExchange(payload);
@@ -514,12 +502,10 @@ test("conversation gate rejects concurrent work before a second acceptance", asy
   let release;
   let started;
   const began = new Promise((resolve) => { started = resolve; });
-  const h = await harness(async (call) => {
+  const h = harness(async (call) => {
     started();
     await new Promise((resolve) => { release = resolve; });
-    const delivery = JSON.parse(call.prompt.trim());
-    const raw = emitJsonl(call, completedEvents(delivery));
-    return transportResult("completed", raw);
+    return completeTurn(call);
   });
   const request = { handle: "agent-busy:0.0", application: "fake-native", prompt: "one" };
   const first = h.service.delegate(request);
@@ -541,7 +527,7 @@ test("transport outcomes each commit exactly one durable noncompleted exchange",
     ["max_buffer", "failed"],
   ]) {
     await t.test(outcome, async () => {
-      const h = await harness(async () => transportResult(outcome, Buffer.alloc(0)));
+      const h = harness(async () => transportResult(outcome, Buffer.alloc(0)));
       const error = await errorOf(h.service.delegate({
         handle: `agent-${outcome}:0.0`,
         application: "fake-native",
@@ -561,7 +547,7 @@ test("transport outcomes each commit exactly one durable noncompleted exchange",
 test("missing, malformed, and wrongly correlated terminal streams fail closed and terminalize", async (t) => {
   for (const scenario of ["missing", "malformed", "wrong-correlation"]) {
     await t.test(scenario, async () => {
-      const h = await harness(async (call) => {
+      const h = harness(async (call) => {
         const delivery = JSON.parse(call.prompt.trim());
         let raw;
         if (scenario === "malformed") {
@@ -591,7 +577,7 @@ test("missing, malformed, and wrongly correlated terminal streams fail closed an
 });
 
 test("model provenance remains absent when no live native event supplies it", async () => {
-  const h = await harness(async (call) => {
+  const h = harness(async (call) => {
     const delivery = JSON.parse(call.prompt.trim());
     const raw = emitJsonl(call, completedEvents(delivery, { model: false }));
     return transportResult("completed", raw);
@@ -606,7 +592,7 @@ test("model provenance remains absent when no live native event supplies it", as
 });
 
 test("preflight failures create no acceptance, trace, or native invocation", async () => {
-  const h = await harness(async () => assert.fail("native client must not run"));
+  const h = harness(async () => assert.fail("native client must not run"));
   const error = await errorOf(h.service.delegate({
     handle: "agent-preflight:0.0",
     application: "not-registered",
@@ -619,7 +605,7 @@ test("preflight failures create no acceptance, trace, or native invocation", asy
 });
 
 test("idempotency is not a public delegate field until replay can suppress native side effects", async () => {
-  const h = await harness(async () => assert.fail("native client must not run"));
+  const h = harness(async () => assert.fail("native client must not run"));
   const error = await errorOf(h.service.delegate({
     handle: "agent-idempotency:0.0",
     application: "fake-native",
@@ -632,7 +618,7 @@ test("idempotency is not a public delegate field until replay can suppress nativ
 });
 
 test("completed native exit without stdin-finish evidence cannot become a completed exchange", async () => {
-  const h = await harness(async (call) => {
+  const h = harness(async (call) => {
     const delivery = JSON.parse(call.prompt.trim());
     const raw = emitJsonl(call, completedEvents(delivery));
     return transportResult("completed", raw, {
@@ -653,7 +639,7 @@ test("completed native exit without stdin-finish evidence cannot become a comple
 });
 
 test("receiver-native application mismatch terminalizes without laundering selected identity", async () => {
-  const h = await harness(async (call) => {
+  const h = harness(async (call) => {
     const delivery = JSON.parse(call.prompt.trim());
     const raw = emitJsonl(call, completedEvents(delivery, { applicationId: "different-native" }));
     return transportResult("completed", raw);
@@ -683,11 +669,7 @@ test("pure assembly rejection still yields one minimal durable terminal envelope
     assembleReceipt: (input) => delegate.assembleReceipt(input),
     assembleCompletedResult: (input) => delegate.assembleCompletedResult(input),
   };
-  const h = await harness(async (call) => {
-    const delivery = JSON.parse(call.prompt.trim());
-    const raw = emitJsonl(call, completedEvents(delivery));
-    return transportResult("completed", raw);
-  }, { assembler });
+  const h = harness(completeTurn, { assembler });
   const error = await errorOf(h.service.delegate({
     handle: "agent-assembly-fallback:0.0",
     application: "fake-native",
@@ -706,11 +688,7 @@ test("pure assembly rejection still yields one minimal durable terminal envelope
 });
 
 test("a regressed service clock cannot strand a durable acceptance or active lane", async () => {
-  const h = await harness(async (call) => {
-    const delivery = JSON.parse(call.prompt.trim());
-    const raw = emitJsonl(call, completedEvents(delivery));
-    return transportResult("completed", raw);
-  }, {
+  const h = harness(completeTurn, {
     clock: () => new Date("2026-08-13T00:00:00.000Z"),
   });
   const handle = "agent-clock-regression:0.0";
@@ -730,11 +708,7 @@ test("a regressed service clock cannot strand a durable acceptance or active lan
 });
 
 test("restart recovery restores durable quarantine before another acceptance", async () => {
-  const h = await harness(async (call) => {
-    const delivery = JSON.parse(call.prompt.trim());
-    const raw = emitJsonl(call, completedEvents(delivery));
-    return transportResult("completed", raw);
-  });
+  const h = harness(completeTurn);
   const key = "fake-native:agent-recovered:0.0";
   const recovery = {
     exchange_id: "xid-recovered",
@@ -778,7 +752,7 @@ test("restart recovery restores durable quarantine before another acceptance", a
 });
 
 test("noncanonical target aliases cannot route around a restarted canonical quarantine", async () => {
-  const h = await harness(async () => assert.fail("quarantined or invalid lanes must not execute natively"));
+  const h = harness(async () => assert.fail("quarantined or invalid lanes must not execute natively"));
   const handle = "agent-canonical-recovery:0.0";
   const key = `fake-native:${handle}`;
   const recovery = {
@@ -821,11 +795,7 @@ test("noncanonical target aliases cannot route around a restarted canonical quar
 });
 
 test("ambiguous terminal commit quarantines even after confirmed native close", async () => {
-  const h = await harness(async (call) => {
-    const delivery = JSON.parse(call.prompt.trim());
-    const raw = emitJsonl(call, completedEvents(delivery));
-    return transportResult("completed", raw);
-  });
+  const h = harness(completeTurn);
   h.store.commitExchange = async () => {
     throw new Error("synthetic durable commit ambiguity");
   };
@@ -845,7 +815,7 @@ test("ambiguous terminal commit quarantines even after confirmed native close", 
 
 test("unconfirmed native stop quarantines exactly that application-handle lane", async () => {
   const gate = new ConversationGate();
-  const h = await harness(async () => transportResult("timeout", Buffer.alloc(0), {
+  const h = harness(async () => transportResult("timeout", Buffer.alloc(0), {
     termination: {
       requested: true,
       closed: false,
@@ -868,12 +838,8 @@ test("unconfirmed native stop quarantines exactly that application-handle lane",
 
 test("P17: preflight vs receiver-native application version disagreement fails the accepted turn with NATIVE_APPLICATION_VERSION_MISMATCH", async () => {
   const gate = new ConversationGate();
-  const h = await harness(
-    async (call) => {
-      const delivery = JSON.parse(call.prompt);
-      const raw = emitJsonl(call, completedEvents(delivery));
-      return transportResult("completed", raw);
-    },
+  const h = harness(
+    completeTurn,
     { gate, preflightVersion: "2.0.0-preflight" },
   );
 
@@ -893,7 +859,7 @@ test("P17: preflight vs receiver-native application version disagreement fails t
 test("readiness failure rejects before acceptance and releases the conversation gate", async () => {
   const gate = new ConversationGate();
   const { ClientIntegrationError } = await import("../src/client-integration/errors.js");
-  const h = await harness(
+  const h = harness(
     async () => assert.fail("native client must not run"),
     {
       gate,
