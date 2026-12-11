@@ -48,7 +48,8 @@ From the para-agent directory, restore Node and the locked npm packages with Pow
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./brewery/node/restore-node.ps1
 ```
 
-To install the package-local Nu distribution and its plugins, run
+The transcript views used by `scrutinize` and the bounded MCP tests require Nu.
+To install the package-local distribution and its plugins, run
 `pwsh -NoProfile -File ./brewery/nu/restore-nu.ps1`. The [Nu pin](brewery/nu/pin.json)
 is independent of the Nushell MCP. Set `PARA_NU_BIN` to select an explicit executable.
 Otherwise the resolver uses the package copy, falling back to Nu on PATH if absent.
