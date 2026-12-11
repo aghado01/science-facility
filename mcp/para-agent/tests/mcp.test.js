@@ -303,9 +303,15 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       assert.deepEqual((await inspect({})).exchanges.map((row) => row.exchange_id), [xid, unrelated.exchange_id]);
       const all = await inspect({ xid, filter: "all" });
       assert.equal(all.records[0].text, acceptance.prompt.text);
-      assert.deepEqual((await inspect({ xid, step: 0 })).record, all.records[0]);
+      assert.deepEqual((await inspect({ xid, step: 0, full: true })).record, all.records[0]);
+      const prompt = (await inspect({ xid, step: 0 })).excerpt;
+      assert.equal(prompt.text, acceptance.prompt.text);
+      assert.equal(prompt.trace_complete, false);
+      assert.equal(prompt.trace_omissions, 1);
+      assert.equal(prompt.next_offset, null);
       assert.equal((await inspect({ xid, step: 0, maxBytes: 6 })).excerpt.text, "Status");
-      assert.equal((await inspect({ xid, step: all.count })).record, null);
+      assert.equal((await inspect({ xid, step: all.count })).excerpt, null);
+      assert.equal((await inspect({ xid, step: all.count, full: true })).record, null);
       assert.equal((await inspect({ xid })).records[0].type, "prompt");
       for (const filter of ["thinking", "tools", "failures"]) {
         assert.deepEqual((await inspect({ xid, filter })).records, []);
@@ -385,11 +391,43 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       assert.deepEqual(summary.records.map((record) => record.step), Array.from({ length: 13 }, (_, i) => i));
       assert.equal(summary.records[4].name, "find");
       assert.equal(summary.records[12].name, "final");
-      assert.deepEqual(parsedResult(await inspect({ step: 7 })).record, parsedResult(failures).records[1]);
+      assert.deepEqual(parsedResult(await inspect({ step: 7, full: true })).record, parsedResult(failures).records[1]);
       const listing = parsedResult(await client.callTool({ name: "scrutinize", arguments: { handle } }));
       assert.equal(listing.exchanges[0].tool_calls, 5);
       assert.equal(listing.exchanges[0].thinking, 1);
       assert.equal(listing.exchanges[0].exchange_id, xid);
+      await t.test("ordinary step reads page by UTF-8 byte offset and only full returns the whole record", async () => {
+        const step = parsedResult(failures).steps[0];
+        const first = await inspect({ step });
+        assert.notEqual(first.isError, true);
+        assert.equal(first.content.length, 1);
+        assert.doesNotMatch(first.content[0].text, /END-FIND/);
+        const { excerpt } = parsedResult(first);
+        const expected = Buffer.from(largeResult);
+        assert.equal(excerpt.bytes, 512);
+        assert.equal(excerpt.total_bytes, expected.length);
+        assert.equal(excerpt.omitted_after, expected.length - 512);
+        assert.equal(excerpt.next_offset, 512);
+        const resumed = parsedResult(await inspect({ step, offset: excerpt.next_offset })).excerpt;
+        assert.equal(resumed.offset, 512);
+        assert.equal(resumed.omitted_before, 512);
+        assert.equal(resumed.bytes, 512);
+        const chunks = [excerpt.text, resumed.text];
+        let offset = resumed.next_offset;
+        while (offset !== null) {
+          const page = parsedResult(await inspect({ step, offset, maxBytes: 65536 })).excerpt;
+          assert.equal(page.offset, offset);
+          assert.ok(page.bytes > 0 && page.bytes <= 65536);
+          assert.equal(page.next_offset, page.omitted_after ? offset + page.bytes : null);
+          chunks.push(page.text);
+          offset = page.next_offset;
+        }
+        assert.deepEqual(Buffer.from(chunks.join("")), expected);
+        const full = parsedResult(await inspect({ step, full: true }));
+        assert.equal(full.step, step);
+        assert.equal(full.record.tool_use_id, "find.1");
+        assert.deepEqual(Buffer.from(full.record.result), expected);
+      });
       await t.test("a console pipeline returns only counts, matching references, then a bounded excerpt", async (t) => {
         const root = path.join(import.meta.dirname, "..");
         const query = (pipeline, params = {}) => execFileSync(resolveNuBin(), [
@@ -436,7 +474,8 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
         assert.equal(structured.format, "json");
         assert.deepEqual(JSON.parse(structured.text), { reason: "missing" });
         for (const args of [
-          { step, offset: 15 }, { maxBytes: 32 }, { step, maxBytes: 3 }, { step, maxBytes: 65537 },
+          { offset: 15 }, { maxBytes: 32 }, { step, maxBytes: 3 }, { step, maxBytes: 65537 },
+          { full: true }, { step, full: true, maxBytes: 17 }, { step, full: true, offset: 0 }, { step, xid: undefined },
           { step, maxBytes: 12, offset: 16 }, { step, maxBytes: 12, offset: expected.total_bytes + 1 },
         ]) {
           const invalid = await inspect(args);

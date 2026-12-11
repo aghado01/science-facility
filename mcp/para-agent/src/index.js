@@ -23,7 +23,7 @@ import { Journal } from "./journal.js";
 import { runCaptured, finalizeOpenTurns, requestCancel, CAPTURE_DIALECTS } from "./capture.js";
 import { getNuProfileConfig } from "./profiles.js";
 import { TranscriptStore } from "./transcript.js";
-import { MAX_EXCERPT_BYTES, projectRecords, stepExcerpt } from "./transcript-views.ts";
+import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES, projectRecords, stepExcerpt } from "./transcript-views.ts";
 import { AdapterEngine } from "./adapters.js";
 import { ConversationGate } from "./conversation-gate.js";
 import { isWellFormedUnicode, sessionOf } from "./identity.js";
@@ -958,23 +958,29 @@ server.registerTool(
     title: "Inspect exchange details (Progressive Disclosure)",
     description:
       "Inspect a committed mediation exchange. Start with summary for zero-based steps. " +
-      "Use step with maxBytes for bounded payloads. Other filters include full matching bodies.",
+      "A step returns a bounded excerpt. Set full to true with a step only when you need the entire record.",
     inputSchema: {
       handle: canonicalIdentityInput("handle").describe("Pane target or session name."),
       xid: z.string().optional().describe("Use receipt.exchange_id. If omitted, returns exchange summaries."),
       filter: z.enum(["all", "thinking", "tools", "failures", "summary"]).default("summary")
         .describe("Filter internal exchange records: 'summary', 'tools', 'thinking', 'failures', or 'all'."),
-      step: z.number().int().min(0).optional().describe("Inspect a single specific 0-based step index."),
+      step: z.number().int().min(0).optional().describe("Read an original zero-based step within xid."),
+      full: z.boolean().optional().describe("Return the entire step record without a size limit. Excludes offset and maxBytes."),
       maxBytes: z.number().int().min(4).max(MAX_EXCERPT_BYTES).optional()
-        .describe("With xid and step, return only a UTF-8 excerpt of text, input, or result. Budget excludes JSON framing."),
-      offset: z.number().int().min(0).optional().describe("With maxBytes, resume at excerpt.next_offset (UTF-8 bytes)."),
+        .describe(`UTF-8 payload budget for a step, excluding JSON framing. Defaults to ${DEFAULT_EXCERPT_BYTES} bytes.`),
+      offset: z.number().int().min(0).optional().describe("Resume a step at excerpt.next_offset (UTF-8 bytes)."),
     },
   },
-  async ({ handle, xid, filter = "summary", step, maxBytes, offset }, extra) => {
+  async ({ handle, xid, filter = "summary", step, full, maxBytes, offset }, extra) => {
     let store = null;
     try {
-      if (offset !== undefined && maxBytes === undefined) throw new Error("offset requires maxBytes.");
-      if (maxBytes !== undefined && (!xid || step === undefined)) throw new Error("maxBytes requires xid and step.");
+      if (step !== undefined && !xid) throw new Error("step requires xid.");
+      if (step === undefined && (full || maxBytes !== undefined || offset !== undefined)) {
+        throw new Error("full, maxBytes and offset require a step.");
+      }
+      if (full && (maxBytes !== undefined || offset !== undefined)) {
+        throw new Error("A full record cannot be combined with maxBytes or offset.");
+      }
       store = await readOnlyTranscriptFor(handle);
       if (!xid) {
         const [header, summaries] = await Promise.all([
@@ -991,7 +997,7 @@ server.registerTool(
       const exchange = await store.select({ kind: "exchange", exchangeId: xid });
       if (!exchange) return reply({ xid, found: false, record: null, records: [] });
 
-      if (maxBytes !== undefined) {
+      if (step !== undefined && !full) {
         const excerpt = await stepExcerpt(exchange, step, maxBytes, offset, extra.signal);
         return reply({ xid, found: true, step, excerpt });
       }

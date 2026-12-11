@@ -40,8 +40,9 @@ Read a bounded excerpt at an original zero-based record step:
 Call these objects with `scrutinize`. Resume with the same arguments and
 `offset` set to `excerpt.next_offset` until null. The limit counts payload bytes
 before JSON escaping. Check `omitted_before`, `omitted_after` and trace coverage.
-An unknown session returns an empty result without creating files. A step without
-`maxBytes` returns its full record. The `tools`, `thinking` and `failures` filters
+An unknown session returns an empty result without creating files. A step defaults
+to 512 bytes. For an unbounded read of one record, set `full` to true with `step`
+and omit `offset` and `maxBytes`. The `tools`, `thinking` and `failures` filters
 return full records with parallel `steps`. `thinking` covers only material exposed
 by the native client.
 

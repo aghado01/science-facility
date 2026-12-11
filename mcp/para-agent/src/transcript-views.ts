@@ -113,10 +113,11 @@ export async function projectRecords(records: TranscriptRecord[], filter: Filter
   };
 }
 
+export const DEFAULT_EXCERPT_BYTES = 512;
 export const MAX_EXCERPT_BYTES = 65536;
 
 // The budget is on the UTF-8 payload, before JSON envelope and escaping.
-export async function stepExcerpt(exchange: Exchange, step: number, maxBytes: number, offset = 0, signal?: AbortSignal) {
+export async function stepExcerpt(exchange: Exchange, step: number, maxBytes = DEFAULT_EXCERPT_BYTES, offset = 0, signal?: AbortSignal) {
   if (!Number.isSafeInteger(step) || step < 0 || !Number.isSafeInteger(offset) || offset < 0
       || !Number.isSafeInteger(maxBytes) || maxBytes < 4 || maxBytes > MAX_EXCERPT_BYTES) {
     throw new Error("Invalid step, offset, or excerpt byte limit.");

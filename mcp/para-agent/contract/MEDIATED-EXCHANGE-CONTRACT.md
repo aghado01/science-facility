@@ -340,17 +340,18 @@ The public `delegate` receipt includes the requested `handle` and the committed
 `exchange_id` on both success and durable failure. These two fields address a
 read without transferring the exchange. The handle is added on return only.
 
-With `xid` and `step`, `maxBytes` (4–65536) requests an excerpt instead of a full
-record. The response contains `xid`, `found`, `step`, and `excerpt` (null for a
+With `xid` and `step`, the default is a 512-byte excerpt. Set `maxBytes` (4–65536)
+to change the budget. The response contains `xid`, `found`, `step`, and `excerpt` (null for a
 missing step). The excerpt uses `text`, tool `input`, or tool `result`. Strings
 are returned as text when well-formed, other values as compact JSON. Offsets
 and limits count UTF-8 bytes of this representation before envelope escaping.
 A page never splits a UTF-8 character. Use `next_offset` as the next `offset`
-with the same identity and step, stopping at null. Invalid boundaries and
-`offset` without `maxBytes` are errors. `omitted_before` and `omitted_after`
+with the same identity and step, stopping at null. Invalid boundaries are
+errors. `omitted_before` and `omitted_after`
 count bytes outside the excerpt. `trace_complete` and `trace_omissions` describe
-native evidence coverage separately. Without a budget, step and full-record
-filters keep their original payloads.
+native evidence coverage separately. Setting `full` to true with a step returns
+the complete normalized `record` and its exchange trace descriptor. This unbounded
+read rejects `maxBytes` and `offset`. A missing step returns a null record.
 
 In a separate Nu console, `transcript open` obtains only record metadata from
 the same read-only store through `src/read-transcript.ts`. Compose the packaged
