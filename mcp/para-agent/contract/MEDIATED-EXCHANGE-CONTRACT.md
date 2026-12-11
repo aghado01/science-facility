@@ -35,8 +35,7 @@ MCP delegate handler
   complete terminal payload for `TranscriptStore` to commit.
 - Console operations (`send`, `wait`, `read`, `run`, and `exec`) remain escape
   hatches. Their activity never creates or implies mediated exchange boundaries.
-- Nu is a replaceable typed-query provider. It is not schema, provenance,
-  validation, storage, or identity authority.
+- TranscriptStore serves typed scrutiny queries from one validated read-only snapshot.
 - Ordinary MCP may expose quarantine status read-only. Quarantine mutation is a
   disabled-by-default administrative operation outside the normal agent tool
   catalog.
@@ -321,10 +320,9 @@ not contain that stage. Model comprehension or compliance is never inferable.
 
 ## Query and scrutiny
 
-Scrutiny accepts typed selectors only: exchange summary, `exchange_id`, record
-kind, or zero-based record step. User values and paths are data, never generated
-Nu source. Strict structured queries either return the declared JSON value or
-throw a typed error; raw text is a separate explicit mode.
+Scrutiny accepts typed selectors for exchange summaries, `exchange_id`, record
+kind, or zero-based record step. Each selector reads the same snapshot for the
+duration of a request.
 
 Unknown-session scrutiny returns an empty/not-found result without initializing
 a transcript. Provider errors become MCP `isError: true` and never successful
@@ -332,7 +330,7 @@ pseudo-JSON.
 
 ## Verification and false-green contract
 
-Tests live in `mcp/tests/para-agent/`. `test-manifest.json` explicitly enumerates
+Tests live in `mcp/para-agent/tests/`. `test-manifest.json` explicitly enumerates
 bounded and live suites; discovery globs are not authoritative.
 
 The PowerShell runner MUST fail when the manifest is empty, a listed file is
@@ -351,9 +349,8 @@ The continuation matrix additionally proves:
   restart; and
 - quarantine status and transcript scrutiny remain read-only.
 
-The mandatory named regression `NU-SCRUTINY-FALSE-SUCCESS` proves that a Nu
-runtime/query error becomes MCP `isError: true`, never returns pseudo-JSON as
-data, and leaves transcript bytes unchanged.
+A corrupt ledger must produce MCP `isError: true` on scrutiny and leave the
+transcript and write-ahead log byte-for-byte intact.
 
 ## Deferred work
 

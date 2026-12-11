@@ -82,11 +82,6 @@
       "path": "quarantine-admin.test.js"
     },
     {
-      "id": "nu",
-      "runner": "node-test",
-      "path": "nu.test.js"
-    },
-    {
       "id": "mux",
       "runner": "node-test",
       "path": "mux.test.js"

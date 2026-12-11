@@ -1,13 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { importDependency } from "../src/node-modules.ts";
-
-import {
-  registerNativeSkills,
-  server,
-  setMediatedTurnServiceForTesting,
-} from "../src/index.js";
 import { MediatedTurnError } from "../src/mediated-turn.js";
 import { TranscriptStore } from "../src/transcript.js";
 import { memoryTransportPair } from "./support/memory-transport.js";
@@ -21,7 +17,16 @@ function parsedResult(result) {
   return JSON.parse(result.content[0].text);
 }
 
-test("MCP wire exposes thin delegate/scrutiny semantics and preserves console schemas", async () => {
+test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
+  const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "para-mcp-"));
+  t.after(() => fs.rm(workspaceRoot, { recursive: true, force: true }));
+  const previousRoot = process.env.PARA_WORKSPACE_ROOT;
+  process.env.PARA_WORKSPACE_ROOT = workspaceRoot;
+  t.after(() => {
+    if (previousRoot === undefined) delete process.env.PARA_WORKSPACE_ROOT;
+    else process.env.PARA_WORKSPACE_ROOT = previousRoot;
+  });
+  const { server, registerNativeSkills, setMediatedTurnServiceForTesting } = await import("../src/index.js");
   const calls = [];
   setMediatedTurnServiceForTesting({
     async delegate(request) {
@@ -62,7 +67,6 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
   const client = new Client({ name: "para-agent-mcp-test", version: "1.0.0" });
   await client.connect(pair.client);
   let statusStore = null;
-  const cleanupPaths = [];
 
   try {
     const listed = await client.listTools();
@@ -130,7 +134,7 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
 
     const unknownSession = `unknown-mcp-${process.pid}-${Date.now()}`;
     const probe = new TranscriptStore({
-      workspaceRoot: process.cwd(),
+      workspaceRoot,
       sessionId: unknownSession,
       mode: "read-only",
     });
@@ -209,10 +213,10 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
     const statusSession = `quarantine-mcp-${process.pid}-${Date.now()}`;
     const statusHandle = `${statusSession}:0.0`;
     statusStore = await TranscriptStore.openWritable({
-      workspaceRoot: process.cwd(),
+      workspaceRoot,
       sessionId: statusSession,
     });
-    cleanupPaths.push(statusStore.filePath, statusStore.walPath, statusStore.lockPath);
+    const { filePath, walPath, lockPath } = statusStore;
     const statusAdapter = { id: "status-test", version: "1", profile_id: "status-test-v1" };
     const acceptance = await statusStore.acceptExchange({
       prompt: "Status target prompt.",
@@ -306,8 +310,8 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
     } finally {
       TranscriptStore.prototype._scanState = scan;
     }
-    const transcriptBeforeStatus = await fs.readFile(cleanupPaths[0]);
-    const walBeforeStatus = await fs.readFile(cleanupPaths[1]);
+    const transcriptBeforeStatus = await fs.readFile(filePath);
+    const walBeforeStatus = await fs.readFile(walPath);
 
     const quarantine = await client.callTool({
       name: "quarantine_status",
@@ -331,9 +335,20 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
         },
       }],
     });
-    assert.deepEqual(await fs.readFile(cleanupPaths[0]), transcriptBeforeStatus);
-    assert.deepEqual(await fs.readFile(cleanupPaths[1]), walBeforeStatus);
-    await assert.rejects(fs.access(cleanupPaths[2]), { code: "ENOENT" });
+    assert.deepEqual(await fs.readFile(filePath), transcriptBeforeStatus);
+    assert.deepEqual(await fs.readFile(walPath), walBeforeStatus);
+    await assert.rejects(fs.access(lockPath), { code: "ENOENT" });
+
+    await t.test("scrutiny of a torn ledger returns an MCP error and preserves both files", async () => {
+      const damaged = Buffer.concat([transcriptBeforeStatus, Buffer.from('{"record_type":')]);
+      await fs.writeFile(filePath, damaged);
+      const result = await client.callTool({ name: "scrutinize", arguments: { handle: statusHandle } });
+      assert.equal(result.isError, true);
+      assert.match(parsedResult(result).error, /incomplete JSON row/);
+      assert.deepEqual(await fs.readFile(filePath), damaged);
+      assert.deepEqual(await fs.readFile(walPath), walBeforeStatus);
+      await assert.rejects(fs.access(lockPath), { code: "ENOENT" });
+    });
 
     const skills = parsedResult(await client.callTool({ name: "skills", arguments: {} }));
     assert.ok(skills.availableSkills.some((skill) => skill.name === "primary"));
@@ -341,6 +356,5 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
     await statusStore?.close();
     await client.close();
     await pair.server.close();
-    for (const filePath of cleanupPaths) await fs.rm(filePath, { force: true });
   }
 });

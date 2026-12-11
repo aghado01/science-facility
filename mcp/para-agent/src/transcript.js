@@ -748,13 +748,6 @@ export class TranscriptStore {
     throw new TranscriptStoreError("TRANSCRIPT_SELECTOR_INVALID", `unknown transcript selector kind '${kind}'`);
   }
 
-  async query() {
-    throw new TranscriptStoreError(
-      "TRANSCRIPT_RAW_QUERY_FORBIDDEN",
-      "raw query source is forbidden; use TranscriptStore.select with a typed selector",
-    );
-  }
-
   _buildHeader(headerData) {
     const header = {
       record_type: "transcript_header",

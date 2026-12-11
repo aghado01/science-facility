@@ -140,7 +140,6 @@ test("acceptance precedes terminal commit and typed selectors preserve exact exc
   assert.equal((await reader.select({ kind: "records", exchangeId: exchange.exchange_id, recordKind: "response" })).length, 1);
   assert.equal((await reader.select({ kind: "step", exchangeId: exchange.exchange_id, step: 0 }))._type, "prompt");
   assert.equal(await reader.select({ kind: "exchange", exchangeId: `${exchange.exchange_id}-suffix` }), null);
-  await assert.rejects(() => reader.query({}, "where true"), { code: "TRANSCRIPT_RAW_QUERY_FORBIDDEN" });
   await reader.close();
 });
 
