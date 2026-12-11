@@ -133,7 +133,8 @@ if ($null -eq $artifactProperty) {
 
 $artifact = $artifactProperty.Value
 $expectedArchiveHash = ([string]$artifact.sha256).ToLowerInvariant()
-$expectedExecutableHash = if ($artifact.executable_sha256) { ([string]$artifact.executable_sha256).ToLowerInvariant() } else { $null }
+$executableHashProperty = $artifact.PSObject.Properties['executable_sha256']
+$expectedExecutableHash = if ($executableHashProperty) { ([string]$executableHashProperty.Value).ToLowerInvariant() } else { $null }
 
 $destDir = if ($TargetDir) {
     [System.IO.Path]::GetFullPath($TargetDir)
