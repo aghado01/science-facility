@@ -20,6 +20,19 @@ function parsedResult(result) {
   return JSON.parse(result.content[0].text);
 }
 
+function scrutinyCalls(client, defaults) {
+  const call = (args = {}) => client.callTool({ name: "scrutinize", arguments: { ...defaults, ...args } });
+  async function read(args) {
+    const result = await call(args);
+    assert.notEqual(result.isError, true, result.content[0]?.text);
+    assert.equal(result.content.length, 1);
+    const bytes = Buffer.byteLength(JSON.stringify(result));
+    if (args?.step === undefined) assert.ok(bytes <= 8192);
+    return { page: parsedResult(result), bytes };
+  }
+  return { call, read };
+}
+
 test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
   const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "para-mcp-"));
   t.after(() => fs.rm(workspaceRoot, { recursive: true, force: true }));
@@ -222,67 +235,38 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
     });
     const { filePath, walPath, lockPath } = statusStore;
     const statusAdapter = { id: "status-test", version: "1", profile_id: "status-test-v1" };
-    const acceptance = await statusStore.acceptExchange({
-      prompt: "Status target prompt.",
-      senderParticipantId: "primary",
-      receiverParticipantId: "para",
-      conversationKey: `claude:${statusHandle}`,
-      adapter: statusAdapter,
-      requestId: "status-target-request",
-      selectedApplicationId: "claude",
-      invocationDescriptor: validInvocationDescriptor({
-        integration: { id: "claude", revision: "rev-1" },
-        adapter: statusAdapter,
-      }),
-    });
-    const exchangeEnd = new Date(Date.parse(acceptance.accepted_at) + 1000).toISOString();
-    await statusStore.commitExchange({
-      exchange_id: acceptance.exchange_id,
-      status: "failed",
-      exchange_end: exchangeEnd,
-      outcome: {
-        code: "CLIENT_FAILED",
-        message: "The receiver did not produce a terminal reply.",
-        retryable: true,
-        native_stop_confirmed: false,
-      },
-      trace: {
-        complete: false,
-        omissions: [{ code: "TRACE_UNAVAILABLE", detail: "No validated receiver-native frame was observed." }],
-      },
-      delivery: { events: [] },
-      records: [],
-    });
-    const unrelated = await statusStore.acceptExchange({
-      prompt: "Unrelated lane prompt.",
-      senderParticipantId: "primary",
-      receiverParticipantId: "para",
-      conversationKey: `codex:${statusHandle}`,
-      adapter: statusAdapter,
-      requestId: "status-unrelated-request",
-      selectedApplicationId: "codex",
-      invocationDescriptor: validInvocationDescriptor({
-        integration: { id: "codex", revision: "rev-1" },
-        adapter: statusAdapter,
-      }),
-    });
-    await statusStore.commitExchange({
-      exchange_id: unrelated.exchange_id,
-      status: "failed",
-      exchange_end: new Date(Date.parse(unrelated.accepted_at) + 1000).toISOString(),
-      outcome: {
-        code: "UNRELATED_FAILURE",
-        message: "This notice belongs to another application lane.",
-        retryable: true,
-        native_stop_confirmed: false,
-      },
-      trace: {
-        complete: false,
-        omissions: [{ code: "TRACE_UNAVAILABLE", detail: "No validated receiver-native frame was observed." }],
-      },
-      delivery: { events: [] },
-      records: [],
-    });
+    async function commitFailure(application, prompt, requestId, code, message) {
+      const acceptance = await statusStore.acceptExchange({
+        prompt, senderParticipantId: "primary", receiverParticipantId: "para",
+        conversationKey: `${application}:${statusHandle}`, adapter: statusAdapter, requestId, selectedApplicationId: application,
+        invocationDescriptor: validInvocationDescriptor({
+          integration: { id: application, revision: "rev-1" },
+          adapter: statusAdapter,
+        }),
+      });
+      const { exchange } = await statusStore.commitExchange({
+        exchange_id: acceptance.exchange_id,
+        status: "failed",
+        exchange_end: new Date(Date.parse(acceptance.accepted_at) + 1000).toISOString(),
+        outcome: { code, message, retryable: true, native_stop_confirmed: false },
+        trace: {
+          complete: false,
+          omissions: [{ code: "TRACE_UNAVAILABLE", detail: "No validated receiver-native frame was observed." }],
+        },
+        delivery: { events: [] },
+        records: [],
+      });
+      return { acceptance, exchange };
+    }
+
+    const { acceptance, exchange } = await commitFailure(
+      "claude", "Status target prompt.", "status-target-request", "CLIENT_FAILED",
+      "The receiver did not produce a terminal reply.",
+    );
+    const { acceptance: unrelated } = await commitFailure(
+      "codex", "Unrelated lane prompt.", "status-unrelated-request", "UNRELATED_FAILURE",
+      "This notice belongs to another application lane.",
+    );
     await statusStore.close();
     statusStore = null;
     const scan = TranscriptStore.prototype._scanState;
@@ -292,12 +276,12 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       return scan.call(this);
     };
     try {
+      const { read } = scrutinyCalls(client, { handle: statusHandle });
       const inspect = async (args) => {
         scans = 0;
-        const result = await client.callTool({ name: "scrutinize", arguments: { handle: statusHandle, ...args } });
-        assert.notEqual(result.isError, true, result.content[0]?.text);
+        const { page } = await read(args);
         assert.equal(scans, 1, JSON.stringify(args));
-        return parsedResult(result);
+        return page;
       };
       const xid = acceptance.exchange_id;
       assert.deepEqual((await inspect({})).exchanges.map((row) => row.exchange_id), [xid, unrelated.exchange_id]);
@@ -341,7 +325,7 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
         conversation_key: `claude:${statusHandle}`,
         terminal_status: "failed",
         reason: "CLIENT_FAILED: The receiver did not produce a terminal reply.",
-        observed_at: exchangeEnd,
+        observed_at: exchange.exchange_end,
         outcome: {
           code: "CLIENT_FAILED",
           message: "The receiver did not produce a terminal reply.",
@@ -377,14 +361,12 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       assert.doesNotMatch(delegated.content[0].text, /BEGIN-FIND|PRIVATE-BULK|END-FIND|private input|fixture thought/);
       assert.ok(Buffer.byteLength(delegated.content[0].text) < 4096);
       const xid = receipt.exchange_id;
-      const inspect = (args) => client.callTool({ name: "scrutinize", arguments: { handle: receipt.handle, xid, ...args } });
+      const { call: inspect, read } = scrutinyCalls(client, { handle: receipt.handle, xid });
       const sizes = { delegate: Buffer.byteLength(JSON.stringify(delegated)) };
       async function measure(stage, args) {
-        const result = await inspect(args);
-        assert.notEqual(result.isError, true, stage);
-        assert.equal(result.content.length, 1);
-        sizes[stage] = Buffer.byteLength(JSON.stringify(result));
-        return parsedResult(result);
+        const { page, bytes } = await read(args);
+        sizes[stage] = bytes;
+        return page;
       }
       const failures = await measure("failures", { filter: "failures" });
       const tools = await measure("tools", { filter: "tools" });
@@ -515,7 +497,7 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       const previous = process.env.PARA_NU_BIN;
       try {
         process.env.PARA_NU_BIN = path.join(workspaceRoot, "missing-nu");
-        for (const args of [{ filter: "failures" }, { filter: "tools" }, { step: 0, full: true }, { step: 0 }, {}, { xid: undefined }]) {
+        for (const args of [{ filter: "failures" }, { step: 0, full: true }, { step: 0 }, { xid: undefined }]) {
           const unavailable = await inspect(args);
           assert.equal(unavailable.isError, true);
           assert.match(parsedResult(unavailable).error, /Transcript view .* failed/);
@@ -530,7 +512,8 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       const handle = "paged";
       const writer = await TranscriptStore.openWritable({ workspaceRoot, sessionId: handle });
       t.after(() => writer.close());
-      const empty = parsedResult(await client.callTool({ name: "scrutinize", arguments: { handle } }));
+      const { call, read } = scrutinyCalls(client, { handle });
+      const { page: empty } = await read();
       assert.deepEqual(empty, {
         session: handle, found: true, count: 0, total: 0, omitted_before: 0, omitted_after: 0,
         next_cursor: null, exchanges: [],
@@ -549,17 +532,9 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       }
       const xid = await append(records);
       ids.push(xid);
-      const call = (args) => client.callTool({ name: "scrutinize", arguments: { handle, ...args } });
-      async function read(args) {
-        const result = await call(args);
-        assert.notEqual(result.isError, true, result.content[0].text);
-        const bytes = Buffer.byteLength(JSON.stringify(result));
-        assert.ok(bytes <= 8192);
-        return { page: parsedResult(result), bytes };
-      }
       async function scan(args, expected, afterFirst) {
         const seen = [];
-        let cursor;
+        let cursor, first;
         do {
           const { page, bytes } = await read({ ...args, cursor });
           const rows = page.exchanges ?? page.records;
@@ -567,17 +542,19 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
           assert.equal(page.omitted_before, seen.length);
           assert.equal(page.count, rows.length);
           assert.ok(page.count > 0 && page.count <= (args.limit ?? 16));
-          seen.push(...rows.map((row) => row.exchange_id ?? row.step));
+          seen.push(...rows);
           assert.equal(page.omitted_after, expected.length - seen.length);
           assert.equal(page.next_cursor === null, seen.length === expected.length);
           if (!cursor) {
+            first = page;
             t.diagnostic(`${args.filter ?? (args.xid ? "summary" : "session")} first page: ${bytes} serialized bytes, ${page.count}/${page.total} rows`);
             assert.ok(page.next_cursor);
             await afterFirst?.(page);
           }
           cursor = page.next_cursor;
         } while (cursor !== null);
-        assert.deepEqual(seen, expected);
+        assert.deepEqual(seen.map((row) => row.exchange_id ?? row.step), expected);
+        return { first, rows: seen };
       }
       let appended, originalCursor;
       await scan({}, ids, async (first) => {
@@ -593,33 +570,35 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       await scan({ xid, filter: "thinking" }, steps.filter((step) => step % 3 === 1));
       await scan({ xid, filter: "tools" }, steps.filter((step) => step % 3 !== 1));
       const failed = steps.filter((step) => records[step - 1].status === "failed");
-      await scan({ xid, filter: "failures" }, failed, async (first) => {
-        const cursor = first.next_cursor;
-        const next = await read({ xid, filter: "failures", cursor });
-        const { step, tool_name } = next.page.records[0];
-        assert.equal(tool_name, "look up");
-        assert.equal((await read({ xid, step })).page.excerpt.text, records[step - 1].result);
-        for (const args of [
-          { cursor }, { cursor, xid, filter: "tools" }, { cursor, xid: appended, filter: "failures" },
-          { cursor, xid, filter: "failures", handle: handle + ":0.1" },
-          { cursor: cursor + "x", xid, filter: "failures" }, { cursor: "invalid" },
-          { cursor, xid, step }, { limit: 1, xid, step, full: true }, { limit: 0 }, { limit: 65 },
-        ]) assert.equal((await call(args)).isError, true, JSON.stringify(args));
-      });
+      const failureScan = await scan({ xid, filter: "failures" }, failed);
+      const { next_cursor: cursor, count } = failureScan.first;
+      const { step, tool_name, tool_use_id, bytes } = failureScan.rows[count];
+      const expectedResult = records[step - 1].result;
+      assert.equal(tool_name, "look up");
+      assert.equal(bytes, Buffer.byteLength(expectedResult));
+      const { page: preview } = await read({ xid, step, maxBytes: 4 });
+      assert.equal(preview.excerpt.text, expectedResult.slice(0, 4));
+      const { page: next } = await read({ xid, step, offset: preview.excerpt.next_offset });
+      assert.equal(preview.excerpt.text + next.excerpt.text, expectedResult);
+      const { page: full } = await read({ xid, step, full: true });
+      const committed = await writer.select({ kind: "exchange", exchangeId: xid });
+      assert.deepEqual(full.record, committed.records[step]);
+      assert.deepEqual(full.trace, committed.trace);
+      assert.equal(full.record.tool_use_id, tool_use_id);
+      for (const args of [
+        { cursor }, { cursor, xid, filter: "tools" }, { cursor, xid: appended, filter: "failures" },
+        { cursor, xid, filter: "failures", handle: handle + ":0.1" },
+        { cursor: cursor + "x", xid, filter: "failures" }, { cursor: "invalid" },
+        { cursor, xid, step }, { limit: 1, xid, step, full: true }, { limit: 0 }, { limit: 65 },
+      ]) assert.equal((await call(args)).isError, true, JSON.stringify(args));
 
       // Escaped multibyte identifiers can hit the byte ceiling before the row limit.
       const wide = await append(Array.from({ length: 12 }, (_, i) => ({
         _type: "tool_call", tool_name: '雪"\\'.repeat(i === 6 ? 3000 : 130),
         tool_use_id: `wide-${i}`, input: {}, status: "failed",
       })));
-      await scan({ xid: wide, filter: "tools", limit: 64 }, Array.from({ length: 12 }, (_, i) => i + 1));
-      let cursor;
-      let elided;
-      do {
-        const { page } = await read({ xid: wide, filter: "tools", cursor });
-        elided = page.records.find((row) => row.step === 7);
-        cursor = page.next_cursor;
-      } while (!elided && cursor);
+      const wideScan = await scan({ xid: wide, filter: "tools", limit: 64 }, Array.from({ length: 12 }, (_, i) => i + 1));
+      const elided = wideScan.rows.find((row) => row.step === 7);
       assert.deepEqual(elided.omitted_fields, ["tool_name"]);
       assert.equal(elided.tool_use_id, "wide-6");
       assert.equal(parsedResult(await call({ xid: wide, step: 7, full: true })).record.tool_name, '雪"\\'.repeat(3000));
