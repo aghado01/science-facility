@@ -336,6 +336,29 @@ calls. Restrict to `status == failed` to count confirmed failures. Tool results
 inherit a name in the Nu view only when exactly one call has the same
 `tool_use_id`. Missing and ambiguous matches have a null name.
 
+The public `delegate` receipt includes the requested `handle` and the committed
+`exchange_id` on both success and durable failure. These two fields address a
+read without transferring the exchange. The handle is added on return only.
+
+With `xid` and `step`, `maxBytes` (4–65536) requests an excerpt instead of a full
+record. The response contains `xid`, `found`, `step`, and `excerpt` (null for a
+missing step). The excerpt uses `text`, tool `input`, or tool `result`. Strings
+are returned as text when well-formed, other values as compact JSON. Offsets
+and limits count UTF-8 bytes of this representation before envelope escaping.
+A page never splits a UTF-8 character. Use `next_offset` as the next `offset`
+with the same identity and step, stopping at null. Invalid boundaries and
+`offset` without `maxBytes` are errors. `omitted_before` and `omitted_after`
+count bytes outside the excerpt. `trace_complete` and `trace_omissions` describe
+native evidence coverage separately. Without a budget, step and full-record
+filters keep their original payloads.
+
+In a separate Nu console, `transcript open` obtains only record metadata from
+the same read-only store through `src/read-transcript.ts`. Compose the packaged
+commands locally before returning an answer. `transcript excerpt` opens a fresh
+validated snapshot for the immutable exchange and uses the same bounded step
+reader. Unknown console targets fail explicitly to avoid reporting false zero
+counts. The console has no transcript write command.
+
 Unknown-session scrutiny returns an empty/not-found result without initializing
 a transcript. Provider errors become MCP `isError: true` and never successful
 pseudo-JSON.

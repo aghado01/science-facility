@@ -23,10 +23,10 @@ import { Journal } from "./journal.js";
 import { runCaptured, finalizeOpenTurns, requestCancel, CAPTURE_DIALECTS } from "./capture.js";
 import { getNuProfileConfig } from "./profiles.js";
 import { TranscriptStore } from "./transcript.js";
-import { projectRecords } from "./transcript-views.ts";
+import { MAX_EXCERPT_BYTES, projectRecords, stepExcerpt } from "./transcript-views.ts";
 import { AdapterEngine } from "./adapters.js";
 import { ConversationGate } from "./conversation-gate.js";
-import { isWellFormedUnicode } from "./identity.js";
+import { isWellFormedUnicode, sessionOf } from "./identity.js";
 import { MediatedTurnError, MediatedTurnService } from "./mediated-turn.js";
 import { ProcessNativeClient } from "./native-client.js";
 import { deriveConversationKey } from "./quarantine-reconciliation.js";
@@ -89,9 +89,6 @@ const WORKSPACE_ROOT = process.env.PARA_WORKSPACE_ROOT
 const defaultJournalRoot = path.join(WORKSPACE_ROOT, ".para-agent", "journals");
 const JOURNAL_ROOT = process.env.PARA_JOURNAL_ROOT ? resolvePath(process.env.PARA_JOURNAL_ROOT) : defaultJournalRoot;
 const journals = new Map();
-
-/** Session name out of a pane target: `agent-foo:0.1` -> `agent-foo`. */
-const sessionOf = (handle) => String(handle).split(":")[0];
 
 async function writableTranscriptFor(handle) {
   const stream = sessionOf(handle);
@@ -169,7 +166,7 @@ function fail(err) {
   };
 }
 
-function failMediated(err) {
+function failMediated(err, handle) {
   const code = err?.code ?? "MEDIATED_TURN_FAILED";
   const message = String(err?.message ?? err);
   return {
@@ -178,7 +175,7 @@ function failMediated(err) {
       type: "text",
       text: JSON.stringify({
         error: { code, message },
-        ...(err?.receipt ? { receipt: err.receipt } : {}),
+        ...(err?.receipt ? { receipt: { ...err.receipt, handle } } : {}),
       }, null, 2),
     }],
   };
@@ -947,9 +944,9 @@ server.registerTool(
         signal: extra?.signal,
         ...(extra?.requestId !== undefined ? { requestId: String(extra.requestId) } : {}),
       });
-      return reply(result);
+      return reply({ ...result, receipt: { ...result.receipt, handle } });
     } catch (err) {
-      if (err instanceof MediatedTurnError || err?.receipt || err?.code) return failMediated(err);
+      if (err instanceof MediatedTurnError || err?.receipt || err?.code) return failMediated(err, handle);
       return failMediated(new MediatedTurnError("MEDIATED_TURN_FAILED", String(err?.message ?? err)));
     }
   }
@@ -960,19 +957,24 @@ server.registerTool(
   {
     title: "Inspect exchange details (Progressive Disclosure)",
     description:
-      "Inspect the internal execution trace (thinking, tool calls, and responses) of a completed exchange. " +
-      "Provides progressive disclosure without cluttering the primary agent context upfront.",
+      "Inspect a committed mediation exchange. Start with summary for zero-based steps. " +
+      "Use step with maxBytes for bounded payloads. Other filters include full matching bodies.",
     inputSchema: {
       handle: canonicalIdentityInput("handle").describe("Pane target or session name."),
-      xid: z.string().optional().describe("Specific exchange ID (_xid) to scrutinize. If omitted, returns exchange summaries."),
+      xid: z.string().optional().describe("Use receipt.exchange_id. If omitted, returns exchange summaries."),
       filter: z.enum(["all", "thinking", "tools", "failures", "summary"]).default("summary")
         .describe("Filter internal exchange records: 'summary', 'tools', 'thinking', 'failures', or 'all'."),
       step: z.number().int().min(0).optional().describe("Inspect a single specific 0-based step index."),
+      maxBytes: z.number().int().min(4).max(MAX_EXCERPT_BYTES).optional()
+        .describe("With xid and step, return only a UTF-8 excerpt of text, input, or result. Budget excludes JSON framing."),
+      offset: z.number().int().min(0).optional().describe("With maxBytes, resume at excerpt.next_offset (UTF-8 bytes)."),
     },
   },
-  async ({ handle, xid, filter = "summary", step }, extra) => {
+  async ({ handle, xid, filter = "summary", step, maxBytes, offset }, extra) => {
     let store = null;
     try {
+      if (offset !== undefined && maxBytes === undefined) throw new Error("offset requires maxBytes.");
+      if (maxBytes !== undefined && (!xid || step === undefined)) throw new Error("maxBytes requires xid and step.");
       store = await readOnlyTranscriptFor(handle);
       if (!xid) {
         const [header, summaries] = await Promise.all([
@@ -989,6 +991,10 @@ server.registerTool(
       const exchange = await store.select({ kind: "exchange", exchangeId: xid });
       if (!exchange) return reply({ xid, found: false, record: null, records: [] });
 
+      if (maxBytes !== undefined) {
+        const excerpt = await stepExcerpt(exchange, step, maxBytes, offset, extra.signal);
+        return reply({ xid, found: true, step, excerpt });
+      }
       const projection = await projectRecords(exchange.records, filter, step, extra.signal);
       if (step !== undefined) {
         return reply({

@@ -1,6 +1,34 @@
-# Views over validated mediation record metadata. Index before filtering.
+const reader = path self read-transcript.ts
+
+# Only these console commands open a snapshot. Built-in MCP views already have one.
+def read-host [request: record] {
+    let node = $env.NODE? | default "node"
+    let result = $request | to json --raw | ^$node $reader | complete
+    if $result.exit_code != 0 { error make {msg: ($result.stderr | str trim)} }
+    $result.stdout | from json --strict
+}
+
+# Read a UTF-8 payload window from the same immutable exchange at an original step.
+export def "transcript excerpt" [
+    handle: string, xid: string, step: int, --workspace: path
+    --bytes: int = 512, --offset: int = 0
+] {
+    read-host {
+        handle: $handle, xid: $xid, workspace: $workspace
+        step: $step, maxBytes: $bytes, offset: $offset
+    }
+}
+
+# Index the snapshot before any console pipeline can reorder or remove records.
 export def "transcript steps" [] {
-    enumerate | each {|row| $row.item | insert step $row.index }
+    enumerate | each {|row|
+        if "step" in $row.item { $row.item } else { $row.item | insert step $row.index }
+    }
+}
+
+# Load just the record metadata for one receipt. No payloads or native histories.
+export def "transcript open" [handle: string, xid: string, --workspace: path] {
+    read-host {handle: $handle, xid: $xid, workspace: $workspace} | transcript steps
 }
 
 export def "transcript tools" [] {

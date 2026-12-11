@@ -1,3 +1,6 @@
+/** A pane target and its session share one mediation ledger. */
+export const sessionOf = (handle) => String(handle).split(":")[0];
+
 /**
  * Return whether a JavaScript string is a well-formed Unicode scalar sequence.
  * This avoids UTF-8 replacement collisions when logical identities are hashed

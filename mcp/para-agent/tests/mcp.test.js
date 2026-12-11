@@ -1,14 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { importDependency } from "../src/node-modules.ts";
+import { resolveNuBin } from "../src/mux.js";
 import { MediatedTurnError } from "../src/mediated-turn.js";
 import { TranscriptStore } from "../src/transcript.js";
 import { memoryTransportPair } from "./support/memory-transport.js";
 import { validInvocationDescriptor } from "./support/fixtures.js";
-import { commitScrutinyFixture } from "./support/scrutiny-fixture.js";
+import { commitScrutinyFixture, largeResult } from "./support/scrutiny-fixture.js";
 
 const { Client } = await importDependency("@modelcontextprotocol/sdk/client/index.js");
 
@@ -131,6 +133,7 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
     const failedPayload = parsedResult(failed);
     assert.equal(failedPayload.error.code, "NATIVE_TERMINAL_FAILED");
     assert.equal(failedPayload.receipt.exchange_id, "xid-failed");
+    assert.equal(failedPayload.receipt.handle, "review-seat");
     assert.equal("reply" in failedPayload, false);
 
     const unknownSession = `unknown-mcp-${process.pid}-${Date.now()}`;
@@ -301,6 +304,7 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       const all = await inspect({ xid, filter: "all" });
       assert.equal(all.records[0].text, acceptance.prompt.text);
       assert.deepEqual((await inspect({ xid, step: 0 })).record, all.records[0]);
+      assert.equal((await inspect({ xid, step: 0, maxBytes: 6 })).excerpt.text, "Status");
       assert.equal((await inspect({ xid, step: all.count })).record, null);
       assert.equal((await inspect({ xid })).records[0].type, "prompt");
       for (const filter of ["thinking", "tools", "failures"]) {
@@ -351,14 +355,19 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       await assert.rejects(fs.access(lockPath), { code: "ENOENT" });
     });
 
-    await t.test("public failures view uses Nu and retains non-completed tool records in step order", async () => {
+    await t.test("Nu views preserve tool steps and bound disclosure from the public receipt", async (t) => {
       const handle = "view-test:0.1";
       setMediatedTurnServiceForTesting({ delegate: (request) => commitScrutinyFixture(workspaceRoot, request) });
       const delegated = await client.callTool({
         name: "delegate", arguments: { handle, application: "codex", prompt: "Inspect the failures." },
       });
       assert.notEqual(delegated.isError, true, delegated.content[0].text);
-      const xid = parsedResult(delegated).receipt.exchange_id;
+      const { receipt } = parsedResult(delegated);
+      assert.equal(receipt.handle, handle);
+      assert.equal(delegated.content.length, 1);
+      assert.doesNotMatch(delegated.content[0].text, /BEGIN-FIND|PRIVATE-BULK|END-FIND|private input|fixture thought/);
+      assert.ok(Buffer.byteLength(delegated.content[0].text) < 4096);
+      const xid = receipt.exchange_id;
       const inspect = (args) => client.callTool({ name: "scrutinize", arguments: { handle, xid, ...args } });
       const failures = await inspect({ filter: "failures" });
       assert.notEqual(failures.isError, true, failures.content[0].text);
@@ -366,6 +375,7 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
         ["find.1", "failed"], ["read.1", "failed"], ["find.2", "failed"], ["later", "running"], ["later", "cancelled"],
       ]);
       assert.deepEqual(parsedResult(failures).steps, [6, 7, 9, 10, 11]);
+      assert.equal(parsedResult(failures).records[0].result, largeResult);
       const tools = parsedResult(await inspect({ filter: "tools" }));
       assert.deepEqual(tools.steps, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       const thinking = parsedResult(await inspect({ filter: "thinking" }));
@@ -380,6 +390,66 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       assert.equal(listing.exchanges[0].tool_calls, 5);
       assert.equal(listing.exchanges[0].thinking, 1);
       assert.equal(listing.exchanges[0].exchange_id, xid);
+      await t.test("a console pipeline returns only counts, matching references, then a bounded excerpt", async (t) => {
+        const root = path.join(import.meta.dirname, "..");
+        const query = (pipeline, params = {}) => execFileSync(resolveNuBin(), [
+          "--no-config-file", "--no-std-lib", "-c", `use src/transcript.nu *; ${pipeline} | to json --raw`,
+        ], {
+          cwd: root, encoding: "utf8", windowsHide: true, timeout: 15000,
+          env: { ...process.env, NODE: process.execPath, HANDLE: receipt.handle, XID: receipt.exchange_id, ...params },
+        }).trimEnd();
+        const failed = "transcript open $env.HANDLE $env.XID | transcript failures | where status == failed";
+        const metadata = query("transcript open $env.HANDLE $env.XID | reverse | transcript step 6");
+        assert.doesNotMatch(metadata, /BEGIN-FIND|PRIVATE-BULK|END-FIND/);
+        assert.equal(JSON.parse(metadata)[0].tool_use_id, "find.1");
+        assert.equal("result" in JSON.parse(metadata)[0], false);
+        const counts = query(`${failed} | group-by tool_name --to-table
+          | each {|g| {tool: $g.tool_name, count: ($g.items | length)} } | sort-by tool`);
+        assert.deepEqual(JSON.parse(counts), [{ tool: "find", count: 2 }, { tool: "read", count: 1 }]);
+        const steps = query(`${failed} | where tool_name == $env.MATCH_TOOL | select step`, {
+          MATCH_TOOL: JSON.parse(counts)[0].tool,
+        });
+        assert.deepEqual(JSON.parse(steps), [{ step: 6 }, { step: 9 }]);
+        const step = JSON.parse(steps)[0].step;
+        const excerpt = query("transcript excerpt $env.HANDLE $env.XID ($env.MATCH_STEP | into int) --bytes 17", {
+          MATCH_STEP: String(step),
+        });
+        const expected = {
+          field: "result", format: "text", text: "BEGIN-FIND: 雪", offset: 0, bytes: 15,
+          total_bytes: Buffer.byteLength(largeResult), omitted_before: 0, omitted_after: Buffer.byteLength(largeResult) - 15,
+          next_offset: 15, trace_complete: true, trace_omissions: 0,
+        };
+        assert.deepEqual(JSON.parse(excerpt), expected);
+        const page = await inspect({ step, maxBytes: 17 });
+        assert.equal(page.content.length, 1);
+        assert.deepEqual(parsedResult(page), { xid, found: true, step, excerpt: expected });
+        assert.ok(Buffer.byteLength(page.content[0].text) < 1024);
+        const next = parsedResult(await inspect({ step, maxBytes: 5, offset: expected.next_offset })).excerpt;
+        assert.equal(next.text, "🌱 ");
+        assert.equal(next.omitted_before, 15);
+        assert.equal(next.next_offset, 20);
+        const end = parsedResult(await inspect({ step, maxBytes: 16, offset: expected.total_bytes - 8 })).excerpt;
+        assert.equal(end.text, "END-FIND");
+        assert.equal(end.next_offset, null);
+        assert.equal(end.omitted_after, 0);
+        const structured = parsedResult(await inspect({ step: 7, maxBytes: 64 })).excerpt;
+        assert.equal(structured.format, "json");
+        assert.deepEqual(JSON.parse(structured.text), { reason: "missing" });
+        for (const args of [
+          { step, offset: 15 }, { maxBytes: 32 }, { step, maxBytes: 3 }, { step, maxBytes: 65537 },
+          { step, maxBytes: 12, offset: 16 }, { step, maxBytes: 12, offset: expected.total_bytes + 1 },
+        ]) {
+          const invalid = await inspect(args);
+          assert.equal(invalid.isError, true);
+          assert.doesNotMatch(invalid.content[0].text, /PRIVATE-BULK/);
+        }
+        t.diagnostic("UTF-8 bytes " + JSON.stringify({
+          result: expected.total_bytes, delegate: Buffer.byteLength(delegated.content[0].text),
+          receipt: Buffer.byteLength(JSON.stringify(receipt)), counts: Buffer.byteLength(counts),
+          steps: Buffer.byteLength(steps), excerpt: Buffer.byteLength(excerpt),
+          mcpExcerpt: Buffer.byteLength(page.content[0].text),
+        }));
+      });
       const previous = process.env.PARA_NU_BIN;
       try {
         process.env.PARA_NU_BIN = path.join(workspaceRoot, "missing-nu");

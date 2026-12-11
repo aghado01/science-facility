@@ -2,6 +2,8 @@ import { ExchangeAssembler } from "../../src/assembler.js";
 import { TranscriptStore } from "../../src/transcript.js";
 import { completedCommit, rawSource, TEST_ADAPTER, validInvocationDescriptor } from "./fixtures.js";
 
+export const largeResult = "BEGIN-FIND: 雪🌱 " + "PRIVATE-BULK-".repeat(8192) + "END-FIND";
+
 // Stand in for receiver capture. Exercise the real WAL, terminal commit and receipt.
 export async function commitScrutinyFixture(workspaceRoot, { handle, prompt }) {
   const store = await TranscriptStore.openWritable({ workspaceRoot, sessionId: handle.split(":")[0] });
@@ -23,7 +25,7 @@ export async function commitScrutinyFixture(workspaceRoot, { handle, prompt }) {
       result("ok", "completed", "private success"),
       call("find.1", "find", "completed"),
       call("read.1", "read", "completed"),
-      result("find.1", "failed", "lookup failed"),
+      result("find.1", "failed", largeResult),
       result("read.1", "failed", { reason: "missing" }),
       call("find.2", "find", "completed"),
       result("find.2", "failed", "no match"),

@@ -15,27 +15,68 @@ List exchange summaries:
 }
 ```
 
-Inspect receiver-native tool records for one exchange:
+Use `receipt.handle` and `receipt.exchange_id` as `handle` and `xid`. List record
+steps without fetching tool bodies:
 
 ```json
 {
   "handle": "review-seat",
   "xid": "xid-001",
-  "filter": "tools"
+  "filter": "summary"
 }
 ```
 
-Inspect one zero-based record step:
+Read a bounded excerpt at an original zero-based record step:
 
 ```json
 {
   "handle": "review-seat",
   "xid": "xid-001",
-  "step": 3
+  "step": 3,
+  "maxBytes": 512
 }
 ```
 
-Call these objects with `scrutinize`. An unknown session returns an empty/not-found result without creating files. `thinking` means only reasoning material exposed by the native client. Check trace completeness and omissions before treating a slice as comprehensive.
+Call these objects with `scrutinize`. Resume with the same arguments and
+`offset` set to `excerpt.next_offset` until null. The limit counts payload bytes
+before JSON escaping. Check `omitted_before`, `omitted_after` and trace coverage.
+An unknown session returns an empty result without creating files. A step without
+`maxBytes` returns its full record. The `tools`, `thinking` and `failures` filters
+return full records with parallel `steps`. `thinking` covers only material exposed
+by the native client.
+
+### Compose a query in the Nushell console
+
+Import the installed module by its literal path. The console uses Node 24+ on
+PATH or the executable in `$env.NODE`. Set `$workspace` to the server's workspace
+root, and bind `$handle` and `$xid` from the receipt. Keep the metadata in a
+console variable. Return only the final pipeline in each evaluation.
+
+```nu
+use ./mcp/para-agent/src/transcript.nu *
+let failed = (transcript open $handle $xid --workspace $workspace
+    | transcript failures | where status == failed)
+$failed | group-by tool_name --to-table
+    | each {|g| {tool: $g.tool_name, count: ($g.items | length)} } | sort-by tool
+```
+
+These are counts of failed records. The unqualified failures filter includes
+pending, running and cancelled records too. Tool names on results come from
+unique call IDs. Check for null names before attributing failures.
+
+```nu
+let matches = ($failed | where tool_name == find | select step)
+$matches
+```
+
+Read one matching payload without returning the other tool results.
+
+```nu
+transcript excerpt $handle $xid $matches.0.step --workspace $workspace --bytes 512
+```
+
+Use `--offset` with the returned `next_offset` for another window. The console
+and MCP both read the mediation ledger. Neither requires native app histories.
 
 ## Read-only quarantine status
 

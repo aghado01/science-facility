@@ -706,6 +706,12 @@ export class TranscriptStore {
     return state.header ? structuredClone(state.header) : null;
   }
 
+  /**
+   * @param {{kind?: "summary"} | {kind: "exchange", exchangeId: string}
+   *   | {kind: "records", exchangeId: string, recordKind?: string}
+   *   | {kind: "step", exchangeId: string, step: number}} [selector]
+   * @param {AbortSignal} [signal]
+   */
   async select(selector = { kind: "summary" }, signal) {
     assertKnownKeys(selector, new Set(["kind", "exchangeId", "recordKind", "step"]), "transcript selector");
     const state = await this._readState();

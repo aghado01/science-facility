@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { resolveNuBin } from "./mux.js";
 
-// Never resolve executable code relative to the workspace containing the ledger.
 const script = path.join(import.meta.dirname, "scrutinize.nu");
-const bundledNu = path.join(import.meta.dirname, "../deps/bin/nu", process.platform === "win32" ? "nu.exe" : "nu");
 
 interface TranscriptRecord {
   _type: string;
+  text?: string;
+  input?: unknown;
+  result?: unknown;
   tool_name?: string;
   tool_use_id?: string;
   status?: string;
@@ -27,9 +29,9 @@ type Filter = "all" | "tools" | "thinking" | "failures" | "summary";
 function project(view: Filter | "step" | "exchanges", rows: unknown[], signal?: AbortSignal, step?: number): Promise<unknown[]> {
   const input = JSON.stringify({ view, rows, step });
   return new Promise((resolve, reject) => {
-    const child = execFile(process.env.PARA_NU_BIN || bundledNu,
+    const child = execFile(resolveNuBin(),
       ["--no-config-file", "--no-std-lib", "--stdin", script],
-      { windowsHide: true, signal, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 },
+      { cwd: import.meta.dirname, windowsHide: true, signal, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout) => {
         // Nu's diagnostics can contain ledger values. Never forward them as MCP text.
         if (error) {
@@ -108,5 +110,35 @@ export async function projectRecords(records: TranscriptRecord[], filter: Filter
   return {
     records: steps.map((index) => records[index]),
     ...(view === "all" || view === "step" ? {} : { steps }),
+  };
+}
+
+export const MAX_EXCERPT_BYTES = 65536;
+
+// The budget is on the UTF-8 payload, before JSON envelope and escaping.
+export async function stepExcerpt(exchange: Exchange, step: number, maxBytes: number, offset = 0, signal?: AbortSignal) {
+  if (!Number.isSafeInteger(step) || step < 0 || !Number.isSafeInteger(offset) || offset < 0
+      || !Number.isSafeInteger(maxBytes) || maxBytes < 4 || maxBytes > MAX_EXCERPT_BYTES) {
+    throw new Error("Invalid step, offset, or excerpt byte limit.");
+  }
+  const projection = await projectRecords(exchange.records, "all", step, signal);
+  if (!projection.records.length) return null;
+  const record = exchange.records[step]!;
+  const field = record._type === "tool_result" ? "result" : record._type === "tool_call" ? "input" : "text";
+  const value = record[field];
+  const raw = typeof value === "string" && value.isWellFormed();
+  const body = Buffer.from(raw ? value : JSON.stringify(value));
+  const continuation = (at: number) => at < body.length && (body[at]! & 0xc0) === 0x80;
+  if (offset > body.length || continuation(offset)) {
+    throw new Error("Excerpt offset must be a UTF-8 boundary within the step payload.");
+  }
+  let end = Math.min(body.length, offset + maxBytes);
+  while (continuation(end)) end--;
+  return {
+    field, format: raw ? "text" : "json", text: body.toString("utf8", offset, end),
+    offset, bytes: end - offset, total_bytes: body.length,
+    omitted_before: offset, omitted_after: body.length - end,
+    next_offset: end < body.length ? end : null,
+    trace_complete: exchange.trace.complete, trace_omissions: exchange.trace.omissions.length,
   };
 }
