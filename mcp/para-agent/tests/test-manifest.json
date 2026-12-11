@@ -2,6 +2,11 @@
   "schema_version": 1,
   "bounded": [
     {
+      "id": "delegation",
+      "runner": "node-test",
+      "path": "delegation.test.js"
+    },
+    {
       "id": "runner-contract",
       "runner": "powershell",
       "path": "runner-contract.tests.ps1"
