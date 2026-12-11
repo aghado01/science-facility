@@ -23,8 +23,10 @@ import { Journal } from "./journal.js";
 import { runCaptured, finalizeOpenTurns, requestCancel, CAPTURE_DIALECTS } from "./capture.js";
 import { getNuProfileConfig } from "./profiles.js";
 import { TranscriptStore } from "./transcript.js";
-import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES, stepExcerpt, stepRecord } from "./transcript-views.ts";
-import { DEFAULT_LIST_LIMIT, MAX_LIST_BYTES, MAX_LIST_LIMIT, listingReply } from "./transcript-listing.ts";
+import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES } from "./transcript-views.ts";
+import { DEFAULT_LIST_LIMIT, MAX_LIST_BYTES, MAX_LIST_LIMIT } from "./transcript-listing.ts";
+import { SCRUTINY_FILTERS, scrutinize } from "./scrutiny.ts";
+import { reply } from "./tool-reply.ts";
 import { AdapterEngine } from "./adapters.js";
 import { ConversationGate } from "./conversation-gate.js";
 import { isWellFormedUnicode, sessionOf } from "./identity.js";
@@ -148,15 +150,6 @@ function sanitizeName(name) {
   // tmux treats ':' and '.' as target separators, so they cannot appear in a
   // session name we intend to address later.
   return name.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 60);
-}
-
-/** Structured JSON result, plus optional raw text as a second block. */
-function reply(meta, rawText) {
-  const content = [{ type: "text", text: JSON.stringify(meta, null, 2) }];
-  if (rawText !== undefined && rawText !== null && rawText !== "") {
-    content.push({ type: "text", text: rawText });
-  }
-  return { content };
 }
 
 function fail(err) {
@@ -965,7 +958,7 @@ server.registerTool(
     inputSchema: {
       handle: canonicalIdentityInput("handle").describe("Pane target or session name."),
       xid: z.string().min(1).optional().describe("Use receipt.exchange_id. If omitted, returns exchange summaries."),
-      filter: z.enum(["summary", "thinking", "tools", "failures"]).optional()
+      filter: z.enum(SCRUTINY_FILTERS).optional()
         .describe("List step metadata within xid. Defaults to summary. Failures selects failed calls and results."),
       limit: z.number().int().min(1).max(MAX_LIST_LIMIT).optional()
         .describe(`Maximum listing rows (default ${DEFAULT_LIST_LIMIT}). Pages also stop at ${MAX_LIST_BYTES} serialized bytes.`),
@@ -978,45 +971,11 @@ server.registerTool(
       offset: z.number().int().min(0).optional().describe("Resume a step at excerpt.next_offset (UTF-8 bytes)."),
     },
   },
-  async ({ handle, xid, filter, limit, cursor, step, full, maxBytes, offset }, extra) => {
-    let store = null;
+  async (request, extra) => {
     try {
-      if ((filter || step !== undefined) && !xid) throw new Error("filter and step require xid.");
-      if (filter && step !== undefined) throw new Error("Choose a filter or an original step.");
-      if (step !== undefined && (limit !== undefined || cursor !== undefined)) {
-        throw new Error("limit and cursor apply only to listings. Use maxBytes and offset for a step.");
-      }
-      if (step === undefined && (full || maxBytes !== undefined || offset !== undefined)) {
-        throw new Error("full, maxBytes and offset require a step.");
-      }
-      if (full && (maxBytes !== undefined || offset !== undefined)) {
-        throw new Error("A full record cannot be combined with maxBytes or offset.");
-      }
-      store = await readOnlyTranscriptFor(handle);
-      if (step === undefined) {
-        const listing = await store.listPage({ handle, xid, filter, limit, cursor }, extra.signal);
-        const missing = xid ? { xid, found: false } : { session: sessionOf(handle), found: false, exchanges: [] };
-        return listingReply(listing, missing, reply);
-      }
-
-      const exchange = await store.select({ kind: "exchange", exchangeId: xid });
-      if (!exchange) return reply({ xid, found: false });
-
-      if (!full) {
-        const excerpt = await stepExcerpt(exchange, step, maxBytes, offset, extra.signal);
-        return reply({ xid, found: true, step, excerpt });
-      }
-      return reply({
-        xid,
-        found: true,
-        step,
-        record: await stepRecord(exchange.records, step, extra.signal),
-        trace: exchange.trace,
-      });
+      return await scrutinize(request, readOnlyTranscriptFor, extra.signal);
     } catch (err) {
       return fail(err);
-    } finally {
-      await store?.close();
     }
   }
 );

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { projectRecords, summarizeExchanges, type Exchange, type Filter } from "./transcript-views.ts";
+import { projectRecords, summarizeExchanges, type Exchange } from "./transcript-views.ts";
+import type { Missing, Page, RecordPage, Reply, ScrutinyRequest, SessionPage } from "./scrutiny.ts";
 
 export const DEFAULT_LIST_LIMIT = 16;
 export const MAX_LIST_LIMIT = 64;
@@ -12,20 +13,24 @@ interface Snapshot {
   exchangeDigests: Map<string, string>;
 }
 
-interface Request {
-  handle: string;
-  xid?: string;
-  filter?: Filter;
-  cursor?: string;
-  limit?: number;
+export type ListingRequest = Pick<ScrutinyRequest, "handle" | "xid" | "filter" | "cursor" | "limit">;
+
+interface Window {
+  from: number;
+  total: number;
+  cursorAt: (position: number) => string;
 }
+
+type Listing = Missing | (Window & (
+  Omit<SessionPage, keyof Page> | Omit<RecordPage, keyof Page>
+));
 
 const invalidCursor = () => new Error("Invalid or stale scrutiny cursor. Restart this listing without cursor.");
 
 // A cursor is a position in the matching rows, not an exchange_index or step.
 // Checksum the original prefix using digests already computed by store validation.
 // No server-side reader state, secret or lease is needed to replay a read.
-function scanWindow(state: Snapshot, { handle, xid, filter = "summary", cursor }: Request) {
+function scanWindow(state: Snapshot, { handle, xid, filter = "summary", cursor }: ListingRequest) {
   const count = xid ? state.exchanges.get(xid)!.records.length : state.exchangeRows.length;
   const parts = cursor?.split(".");
   const from = parts ? Number(parts[0]) : 0;
@@ -48,56 +53,69 @@ function scanWindow(state: Snapshot, { handle, xid, filter = "summary", cursor }
   return { from, end, cursorAt };
 }
 
-export async function transcriptListing(state: Snapshot, session: string, request: Request, signal?: AbortSignal) {
+export async function transcriptListing(
+  state: Snapshot, session: string, request: ListingRequest, signal?: AbortSignal,
+): Promise<Listing> {
   const { xid, filter = "summary", limit = DEFAULT_LIST_LIMIT, cursor } = request;
   const exchange = xid ? state.exchanges.get(xid) : undefined;
   if (!state.header || (xid && !exchange)) {
     if (cursor) throw invalidCursor();
-    return null;
+    return xid ? { xid, found: false } : { session, found: false, exchanges: [] };
   }
   const { from, end, cursorAt } = scanWindow(state, request);
   if (!exchange) {
-    const rows = await summarizeExchanges(state.exchangeRows.slice(from, Math.min(end, from + limit)), signal);
-    return { meta: { session, found: true }, key: "exchanges", rows, total: end, from, cursorAt };
+    const exchanges = await summarizeExchanges(state.exchangeRows.slice(from, Math.min(end, from + limit)), signal);
+    return { session, found: true, exchanges, total: end, from, cursorAt };
   }
   const { total, rows } = await projectRecords(exchange.records, filter, { from, limit }, signal);
   const codes = exchange.trace.omissions.map(({ code }) => code);
-  const meta = {
-    xid, found: true, filter, status: exchange.status, outcome_code: exchange.outcome?.code,
+  return {
+    xid: exchange.exchange_id, found: true, filter, status: exchange.status, outcome_code: exchange.outcome?.code,
     trace: { complete: exchange.trace.complete, omission_codes: codes },
+    records: rows, total, from, cursorAt,
   };
-  return { meta, key: "records", rows, total, from, cursorAt };
 }
 
-type Listing = Awaited<ReturnType<typeof transcriptListing>>;
-type Reply = (value: object) => { content: { text: string }[] };
+function fits(value: ReturnType<Reply>) {
+  return Buffer.byteLength(JSON.stringify(value)) <= MAX_LIST_BYTES;
+}
 
-// Measure the actual MCP tool result, including escaping of its text block.
-// Only consume rows that fit. Never cut a string or advance over an unseen row.
-export function listingReply(listing: Listing, missing: object, reply: Reply) {
-  const fits = (value: ReturnType<Reply>) => Buffer.byteLength(JSON.stringify(value)) <= MAX_LIST_BYTES;
-  if (!listing) {
-    const empty = reply(missing);
-    if (fits(empty)) return empty;
-    throw new Error("Scrutiny identity exceeds the listing byte budget.");
+// Never shorten a lookup key into a different, apparently usable identity.
+function* reduced<Row extends { omitted_fields?: string[] }>(
+  original: Row, fields: (keyof Row & NonNullable<Row["omitted_fields"]>[number])[],
+) {
+  const row = { ...original };
+  const omitted_fields: typeof fields = [];
+  fields.sort((a, b) => String(row[b]).length - String(row[a]).length);
+  for (const field of fields) {
+    if (typeof row[field] !== "string") continue;
+    delete row[field];
+    omitted_fields.push(field);
+    yield { ...row, omitted_fields };
   }
-  const { meta, key, total, rows, from, cursorAt } = listing;
-  function render(items: unknown[]) {
+}
+
+// Measure the actual MCP result. Never advance over an unseen row.
+function fitPage<Row>(
+  { total, from, cursorAt }: Window, rows: Row[], render: (page: Page, items: Row[]) => ReturnType<Reply>,
+  shorten: (row: Row) => Iterable<Row>,
+): ReturnType<Reply> {
+  function page(items: Row[]) {
     const next = from + items.length;
-    return reply({
-      ...meta, count: items.length, total, omitted_before: from, omitted_after: total - next,
-      next_cursor: next < total ? cursorAt(next) : null, [key]: items,
-    });
+    return render({
+      count: items.length, total, omitted_before: from, omitted_after: total - next,
+      next_cursor: next < total ? cursorAt(next) : null,
+    }, items);
   }
-  const page = render(rows);
-  if (fits(page)) return page;
+  const complete = page(rows);
+  if (fits(complete)) return complete;
   // A shorter page has a cursor even if the full page would have ended the scan.
   let low = 1;
   let high = rows.length - 1;
   let best;
   while (low <= high) {
     const count = Math.floor((low + high) / 2);
-    const shorter = render(rows.slice(0, count));
+    const shorter = page(rows.slice(0, count));
     if (fits(shorter)) {
       best = shorter;
       low = count + 1;
@@ -106,21 +124,28 @@ export function listingReply(listing: Listing, missing: object, reply: Reply) {
     }
   }
   if (best) return best;
-
-  // If even one row cannot fit, retain its address and report any elided fields.
-  // Never shorten a lookup key into a different, apparently usable identity.
   if (rows.length) {
-    const row = { ...rows[0] as Record<string, unknown> };
-    const fields = ["tool_name", "tool_use_id", "application_id", "model_id"]
-      .filter((key) => typeof row[key] === "string")
-      .sort((a, b) => String(row[b]).length - String(row[a]).length);
-    const omitted: string[] = [];
-    for (const field of fields) {
-      delete row[field];
-      omitted.push(field);
-      const reduced = render([{ ...row, omitted_fields: omitted }]);
-      if (fits(reduced)) return reduced;
+    for (const row of shorten(rows[0]!)) {
+      const smaller = page([row]);
+      if (fits(smaller)) return smaller;
     }
   }
   throw new Error("Required scrutiny metadata exceeds the listing byte budget.");
+}
+
+export function listingReply(listing: Listing, reply: Reply): ReturnType<Reply> {
+  if (!listing.found) {
+    const empty = reply(listing);
+    if (fits(empty)) return empty;
+    throw new Error("Scrutiny identity exceeds the listing byte budget.");
+  }
+  if ("exchanges" in listing) {
+    return fitPage(listing, listing.exchanges,
+      (page, exchanges) => reply({ session: listing.session, found: true, ...page, exchanges }),
+      (row) => reduced(row, ["application_id", "model_id"]));
+  }
+  const { xid, filter, status, outcome_code, trace } = listing;
+  return fitPage(listing, listing.records,
+    (page, records) => reply({ xid, found: true, filter, status, outcome_code, trace, ...page, records }),
+    (row) => "tool_use_id" in row ? reduced(row, ["tool_name", "tool_use_id"]) : []);
 }

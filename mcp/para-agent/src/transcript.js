@@ -707,15 +707,37 @@ export class TranscriptStore {
     return state.header ? structuredClone(state.header) : null;
   }
 
+  /**
+   * @param {import("./transcript-listing.ts").ListingRequest} options
+   * @param {AbortSignal} [signal]
+   */
   async listPage(options, signal) {
     return transcriptListing(await this._readState(), this.sessionId, options, signal);
   }
 
   /**
-   * @param {{kind?: "summary"} | {kind: "exchange", exchangeId: string}
-   *   | {kind: "records", exchangeId: string, recordKind?: string}
-   *   | {kind: "step", exchangeId: string, step: number}} [selector]
+   * @overload
+   * @param {{kind: "exchange", exchangeId: string}} selector
    * @param {AbortSignal} [signal]
+   * @returns {Promise<import("./transcript-views.ts").Exchange | null>}
+   */
+  /**
+   * @overload
+   * @param {{kind?: "summary"}} [selector]
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<import("./scrutiny.ts").ExchangeSummary[]>}
+   */
+  /**
+   * @overload
+   * @param {{kind: "records", exchangeId: string, recordKind?: string}} selector
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<import("./transcript-views.ts").TranscriptRecord[] | null>}
+   */
+  /**
+   * @overload
+   * @param {{kind: "step", exchangeId: string, step: number}} selector
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<import("./transcript-views.ts").TranscriptRecord | null>}
    */
   async select(selector = { kind: "summary" }, signal) {
     assertKnownKeys(selector, new Set(["kind", "exchangeId", "recordKind", "step"]), "transcript selector");
