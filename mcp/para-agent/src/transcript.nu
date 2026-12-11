@@ -1,8 +1,9 @@
+use ../brewery/node/runtime.nu resolve-para-node
 const reader = path self read-transcript.ts
 
 # Only these console commands open a snapshot. Built-in MCP views already have one.
 def read-host [request: record] {
-    let node = $env.NODE? | default "node"
+    let node = resolve-para-node
     let result = $request | to json --raw | ^$node $reader | complete
     if $result.exit_code != 0 { error make {msg: ($result.stderr | str trim)} }
     $result.stdout | from json --strict

@@ -54,12 +54,19 @@ To install the package-local distribution and its plugins, run
 is independent of the Nushell MCP. Set `PARA_NU_BIN` to select an explicit executable.
 Otherwise the resolver uses the package copy, falling back to Nu on PATH if absent.
 
-The restore, MCP launcher, quarantine CLI, and test runner share two independent settings. `PARA_NODE_RUNTIME` selects the executable. `PARA_NODE_MODULES` selects where para-agent resolves packages.
+The restore, MCP launcher, quarantine CLI, Nu console reader, and test runner share two independent settings. `PARA_NODE_RUNTIME` selects the executable. `PARA_NODE_MODULES` selects where para-agent resolves packages.
 
 | Mode | Runtime selection |
 |---|---|
 | `local` (default) | Uses the exact release pinned in [runtime.json](brewery/node/runtime.json) under `deps/bin/node/`. Restore downloads it on first use and verifies the archive against its pinned SHA-256. |
 | `system` | Uses the executable named by `NODE`, then `npm_node_execpath`, then the first `node` on `PATH`. An invalid explicit selection fails. Requires Node 24 or newer with native TypeScript enabled. |
+
+The Nu commands `transcript open` and `transcript excerpt` use the same version pin and
+engine requirement through [the console resolver](brewery/node/runtime.nu). Local mode
+works with an empty PATH and ignores both system executable variables. To use an
+external binary, set `PARA_NODE_RUNTIME=system` and an absolute `NODE` path in the console.
+Module selection and `NODE_PATH` pass through independently. MCP projections operate
+on the server's open snapshot and do not start the console reader.
 
 To use an existing install, set these variables in the environment that runs restore and launches your MCP client. For an install directory, put the directory containing the executable first on `PATH`. For an exact executable, set `NODE` to its absolute file path. npm also supplies `NODE` to its package scripts. `NODE_PATH` controls module lookup. [npm run](https://docs.npmjs.com/cli/v11/commands/npm-run/) · [Node module search](https://nodejs.org/api/modules.html#loading-from-the-global-folders)
 

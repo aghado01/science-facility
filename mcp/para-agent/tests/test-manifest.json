@@ -122,6 +122,11 @@
       "path": "mcp.test.js"
     },
     {
+      "id": "console-runtime",
+      "runner": "node-test",
+      "path": "console-runtime.test.js"
+    },
+    {
       "id": "console-regression",
       "runner": "node-test",
       "path": "console-regression.test.js"
