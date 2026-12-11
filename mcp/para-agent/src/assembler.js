@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { validateRecords } from "./normalized-record.ts";
 
 const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted", "timeout"]);
 const COMMIT_KEYS = new Set([
@@ -60,10 +60,6 @@ function parseDateTime(value, label) {
   return time;
 }
 
-function sha256Utf8(value) {
-  return createHash("sha256").update(Buffer.from(value, "utf8")).digest("hex");
-}
-
 function clone(value) {
   return structuredClone(value);
 }
@@ -89,40 +85,6 @@ function validateLiveObservation(observation, label) {
     fail("ASSEMBLY_PROVENANCE_INVALID", `${label} must be bound to receiver-native evidence`);
   }
   assertNonEmptyString(observation.source.trace_ref, `${label}.source.trace_ref`);
-}
-
-function validateRecords(records, status) {
-  if (!Array.isArray(records)) fail("ASSEMBLY_INVALID_RECORDS", "records must be an array");
-  if (records.some((record) => !record || typeof record !== "object" || Array.isArray(record))) {
-    fail("ASSEMBLY_INVALID_RECORDS", "records must contain objects only");
-  }
-  if (records.some((record) => record._type === "prompt")) {
-    fail(
-      "ASSEMBLY_INGRESS_OWNERSHIP",
-      "records must contain receiver-derived records only; TranscriptStore owns the accepted ingress prompt",
-    );
-  }
-
-  const finalResponses = records.filter(
-    (record) => record._type === "response" && record.phase === "final",
-  );
-  if (status === "completed") {
-    if (finalResponses.length !== 1 || records.at(-1) !== finalResponses[0]) {
-      fail(
-        "ASSEMBLY_TERMINAL_REPLY_REQUIRED",
-        "completed assembly requires exactly one final receiver response as the last normalized record",
-      );
-    }
-    const final = finalResponses[0];
-    if (typeof final.text !== "string" || final.content_sha256 !== sha256Utf8(final.text)) {
-      fail("ASSEMBLY_TERMINAL_REPLY_INVALID", "final receiver response text and digest do not agree");
-    }
-    if (final.source?.kind !== "receiver_native") {
-      fail("ASSEMBLY_TERMINAL_REPLY_INVALID", "final receiver response must carry receiver-native evidence");
-    }
-  } else if (finalResponses.length !== 0) {
-    fail("ASSEMBLY_NONCOMPLETED_REPLY", "non-completed assembly cannot expose a final receiver reply");
-  }
 }
 
 function validateTrace(trace, status) {
@@ -207,7 +169,7 @@ function validateTerminalExchange(acceptance, exchange) {
   ) {
     fail("ASSEMBLY_ACCEPTANCE_MISMATCH", "committed ingress prompt differs from durable acceptance");
   }
-  validateRecords(exchange.records.slice(1), exchange.status);
+  validateRecords(exchange.records.slice(1), exchange.status, fail);
   validateTrace(exchange.trace, exchange.status);
   validateDelivery(exchange.delivery, exchange.status);
   validateOutcome(exchange.outcome, exchange.status);
@@ -264,7 +226,7 @@ export class ExchangeAssembler {
     if (ended < accepted) fail("ASSEMBLY_INVALID_TIME", "exchangeEnd precedes durable acceptance");
     validateLiveObservation(application, "application");
     validateLiveObservation(model, "model");
-    validateRecords(records, status);
+    validateRecords(records, status, fail);
     validateTrace(trace, status);
     validateDelivery(delivery, status);
     validateOutcome(outcome, status);

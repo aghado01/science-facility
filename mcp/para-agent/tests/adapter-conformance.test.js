@@ -208,6 +208,25 @@ test("FAKE-NATIVE-CONFORMANCE: correlated projections preserve raw references an
   });
 });
 
+test("native record projection rejects malformed mapped fields before assembly", async () => {
+  const engine = await new AdapterEngine({ adaptersDir: path.join(FAKE_ROOT, "profile") }).init();
+  const rows = await jsonLines(path.join(FAKE_ROOT, "events.jsonl"));
+  const context = {
+    observedAt: "2026-08-14T02:00:00.000Z",
+    exchangeId: "xid-fixture",
+    conversationKey: "exclusive:fake-conversation",
+    rawRef: { kind: "receiver_native", trace_ref: "traces/fake/xid-fixture.trace", frame_index: 0 },
+  };
+  for (const [index, patch, code] of [
+    [1, { text: 42 }, "ADAPTER_EVENT_FIELD_INVALID"],
+    [2, { call: { id: "", name: "lookup", input: {} } }, "ADAPTER_EVENT_FIELD_INVALID"],
+    [3, { call: { id: "call-1", result: null } }, "ADAPTER_EVENT_FIELD_MISSING"],
+    [4, { text: {} }, "ADAPTER_EVENT_FIELD_INVALID"],
+  ]) {
+    assert.throws(() => engine.projectEvent("fake-native", { ...rows[index].event, ...patch }, context), { code });
+  }
+});
+
 test("FAKE-CANCEL-SCOPED: cancellation is explicitly turn-scoped and correlated", async () => {
   const engine = await new AdapterEngine({ adaptersDir: path.join(FAKE_ROOT, "profile") }).init();
   const rendered = engine.renderCancellation("fake-native", {

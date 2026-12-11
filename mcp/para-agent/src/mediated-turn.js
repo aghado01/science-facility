@@ -1,3 +1,4 @@
+import { canonicalRecord, enrichFinalResponse } from "./normalized-record.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual, TextDecoder } from "node:util";
 
@@ -196,60 +197,11 @@ function adapterBinding(profile) {
   };
 }
 
-function recordId(exchangeId, sourceRef, kind) {
-  const locator = sourceRef.frame_index !== undefined
-    ? `frame:${sourceRef.frame_index}`
-    : `span:${sourceRef.byte_span.start}:${sourceRef.byte_span.length}`;
-  return `rec-${sha256(Buffer.from(`${exchangeId}|${locator}|${kind}`, "utf8"))}`;
-}
-
 function sourceLocator(sourceRef) {
   if (sourceRef.frame_index !== undefined) {
     return `${sourceRef.trace_ref}#frame=${sourceRef.frame_index}`;
   }
   return `${sourceRef.trace_ref}#bytes=${sourceRef.byte_span.start}:${sourceRef.byte_span.length}`;
-}
-
-function canonicalRecord(exchangeId, projection) {
-  const record = projection.record;
-  if (!record || record._type === "prompt_echo") return null;
-  const base = {
-    _type: record._type,
-    record_id: recordId(exchangeId, projection.source_ref, record._type),
-    observed_at: record.observed_at,
-    ...(record.native_timestamp ? { native_timestamp: record.native_timestamp } : {}),
-    source: projection.source_ref,
-  };
-
-  switch (record._type) {
-    case "thinking":
-      return { ...base, text: record.text };
-    case "tool_call":
-      return {
-        ...base,
-        tool_use_id: record.tool_use_id,
-        tool_name: record.tool_name,
-        ...(record.tool_kind ? { tool_kind: record.tool_kind } : {}),
-        status: record.status ?? "running",
-        input: record.input,
-      };
-    case "tool_result":
-      return {
-        ...base,
-        tool_use_id: record.tool_use_id,
-        status: record.status ?? "completed",
-        result: record.result,
-      };
-    case "response":
-      return {
-        ...base,
-        phase: "partial",
-        text: record.text,
-        content_sha256: sha256(Buffer.from(record.text, "utf8")),
-      };
-    default:
-      throw new MediatedTurnError("NATIVE_RECORD_UNSUPPORTED", `adapter projected unsupported record kind '${record._type}'`);
-  }
 }
 
 function bindObservation(current, candidate, label) {
@@ -266,32 +218,6 @@ function bindObservation(current, candidate, label) {
   if (candidate.display_name && !current.display_name) return candidate;
   if (candidate.version && !current.version) return candidate;
   return current;
-}
-
-function enrichFinalResponse(records, terminalProjection, reply) {
-  const result = records.map((record) => ({ ...record }));
-  if (terminalProjection.terminal.reply_source.strategy === "latest_record") {
-    const index = result.findLastIndex((record) => record._type === "response");
-    if (index < 0 || result[index].text !== reply) {
-      throw new MediatedTurnError("NATIVE_TERMINAL_REPLY_UNBOUND", "terminal reply is not bound to the projected response record");
-    }
-    result[index] = { ...result[index], phase: "final" };
-    return result;
-  }
-
-  result.push({
-    _type: "response",
-    record_id: recordId(terminalProjection.mediation.exchange_id, terminalProjection.source_ref, "response-final"),
-    observed_at: terminalProjection.observed_at,
-    ...(terminalProjection.provenance.native_timestamp
-      ? { native_timestamp: terminalProjection.provenance.native_timestamp }
-      : {}),
-    phase: "final",
-    text: reply,
-    content_sha256: sha256(Buffer.from(reply, "utf8")),
-    source: terminalProjection.source_ref,
-  });
-  return result;
 }
 
 function nativeStopConfirmed(result, invocationStarted) {
@@ -818,7 +744,7 @@ export class MediatedTurnService {
             }
           }
 
-          const normalized = canonicalRecord(acceptance.exchange_id, projection);
+          const normalized = canonicalRecord(acceptance.exchange_id, projection.record);
           if (normalized) projectedRecords.push(normalized);
           if (projection.terminal) {
             if (terminalProjection) {
@@ -922,9 +848,7 @@ export class MediatedTurnService {
     try {
       records = status === "completed"
         ? enrichFinalResponse(projectedRecords, terminalProjection, reply)
-        : projectedRecords.map(
-            (record) => record._type === "response" ? { ...record, phase: "partial" } : record,
-          );
+        : projectedRecords;
       const end = nowIso(this.clock);
       const nativeReceiver = bestNativeObservation && applicationObservation
         ? {

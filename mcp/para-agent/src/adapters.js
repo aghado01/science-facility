@@ -13,28 +13,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Ajv2020, addFormats } from "./deps.js";
 
+import { AdapterError, REQUIRED_RECORD_FIELDS, projectRecord } from "./normalized-record.ts";
+export { AdapterError };
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_ADAPTERS_DIR = path.join(__dirname, "adapters");
 export const DEFAULT_ADAPTER_SCHEMA = path.join(__dirname, "schemas", "client-adapter.schema.json");
 
 const CANONICAL_OUTCOMES = new Set(["completed", "failed", "interrupted", "timeout"]);
 const FORBIDDEN_PATH_PARTS = new Set(["__proto__", "prototype", "constructor"]);
-const REQUIRED_RECORD_FIELDS = Object.freeze({
-  prompt_echo: ["text"],
-  thinking: ["text"],
-  tool_call: ["tool_use_id", "tool_name", "input"],
-  tool_result: ["tool_use_id", "result"],
-  response: ["text"],
-});
-
-export class AdapterError extends Error {
-  constructor(code, message, details = undefined) {
-    super(message);
-    this.name = "AdapterError";
-    this.code = code;
-    if (details !== undefined) this.details = details;
-  }
-}
 
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -149,25 +136,6 @@ function normalizeRawRef(rawRef) {
     normalized.native_event_id = nonEmpty(rawRef.native_event_id, "rawRef.native_event_id");
   }
   return deepFreeze(normalized);
-}
-
-function validateRecordFields(mapping, fields) {
-  for (const name of REQUIRED_RECORD_FIELDS[mapping.kind]) {
-    if (!(name in fields) || fields[name] === undefined || fields[name] === null) {
-      throw new AdapterError(
-        "ADAPTER_EVENT_FIELD_MISSING",
-        `native '${mapping.native_type}' event did not supply '${name}' for ${mapping.kind}`
-      );
-    }
-  }
-  if (["prompt_echo", "thinking", "response"].includes(mapping.kind) && typeof fields.text !== "string") {
-    throw new AdapterError("ADAPTER_EVENT_FIELD_INVALID", `${mapping.kind}.text must be a string`);
-  }
-  for (const name of ["tool_use_id", "tool_name"]) {
-    if (name in fields && (typeof fields[name] !== "string" || fields[name].length === 0)) {
-      throw new AdapterError("ADAPTER_EVENT_FIELD_INVALID", `${mapping.kind}.${name} must be a non-empty string`);
-    }
-  }
 }
 
 function semanticValidateProfile(profile, source) {
@@ -493,15 +461,12 @@ export class AdapterEngine {
     if (recordRule) {
       const fields = {};
       for (const [field, fieldPath] of Object.entries(recordRule.fields)) fields[field] = getByPath(event, fieldPath);
-      validateRecordFields(recordRule, fields);
-      record = {
-        _type: recordRule.kind,
+      record = projectRecord(recordRule, fields, {
         observed_at: observedAt,
         source_ref: sourceRef,
         ...("native_timestamp" in provenance ? { native_timestamp: provenance.native_timestamp } : {}),
         ...(nativeCorrelation.turn_id ? { native_turn_id: nativeCorrelation.turn_id } : {}),
-        ...fields,
-      };
+      });
     }
 
     let delivery = null;
