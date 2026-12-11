@@ -33,7 +33,9 @@ export async function liveExchange(t, application, token, { prepareWorkspace } =
       name: "delegate", arguments: { handle, application, prompt, timeoutMs: 90_000 },
     }, undefined, { timeout: 105_000 });
     const { reply, receipt, error } = JSON.parse(delegated.content[0].text);
-    assert.notEqual(delegated.isError, true, `delegate failed (${error?.code ?? "unknown"})`);
+    const diagnosis = application === "codex" && receipt?.outcome?.message?.startsWith("Codex CLI ")
+      ? ` ${receipt.outcome.message}` : "";
+    assert.notEqual(delegated.isError, true, `delegate failed (${error?.code ?? "unknown"})${diagnosis}`);
     assert.equal(receipt.handle, handle);
     assert.ok(receipt.exchange_id);
     assert.equal(receipt.status, "completed");

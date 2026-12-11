@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { diagnoseCodexFailure } from "../src/adapters/codex-failure.ts";
 
 import {
   AdapterEngine,
@@ -30,6 +31,39 @@ async function jsonLines(filePath) {
 function assertAdapterError(error, code) {
   return error instanceof AdapterError && error.code === code;
 }
+
+test("Codex failure diagnosis distinguishes CLI age, credentials and catalog evidence", () => {
+  const fallback = { code: "NATIVE_TRANSPORT_NONZERO", message: "native client exited with code 1" };
+  const versions = ["0.99.0", "0.177.1"];
+  function diagnose(events, stderr = "", version = "0.147.0") {
+    return diagnoseCodexFailure(fallback, {
+      frames: events.map(event => ({ event })), stderr: Buffer.from(stderr),
+      observedVersion: version, verifiedVersions: versions, exitCode: 1,
+    });
+  }
+  const catalog = { type: "turn.failed", error: { message: "The 'fixture' model is not supported when using Codex with a ChatGPT account." } };
+  const cache = "2026-12-11T18:21:12Z ERROR codex_models_manager::manager: failed to load models cache: missing field `private-fixture`";
+  const rejected = diagnose([catalog], cache);
+  assert.equal(rejected.code, "CODEX_MODEL_UNAVAILABLE");
+  assert.match(rejected.message, /0\.147\.0 .*predates the verified 0\.177\.1/);
+  assert.match(rejected.message, /incompatible local model cache/);
+  assert.doesNotMatch(rejected.message, /private-fixture/);
+  assert.equal(diagnose([], cache).code, fallback.code);
+  assert.doesNotMatch(diagnose([catalog], "", "0.180.0").message, /predates/);
+  assert.equal(diagnose([], "ERROR: Not logged in").code, "CODEX_AUTHENTICATION_FAILED");
+  assert.equal(diagnose([{ type: "turn.failed", error: { message: "unexpected status 426 Upgrade Required" } }]).code, "CODEX_CLIENT_UPDATE_REQUIRED");
+  const transient = { type: "error", message: "unexpected status 401 Unauthorized: sensitive" };
+  assert.equal(diagnose([transient]).code, "CODEX_AUTHENTICATION_FAILED");
+  for (const events of [
+    [transient, { type: "turn.completed" }],
+    [{ type: "item.completed", item: { type: "agent_message", text: transient.message } }],
+    [{ type: "turn.failed", error: { message: "unrecognized sensitive error" } }],
+  ]) {
+    const result = diagnose(events, "warning: unrelated subprocess returned 401");
+    assert.equal(result.code, fallback.code);
+    assert.doesNotMatch(result.message, /sensitive|subprocess/);
+  }
+});
 
 test("ADAPTER-STARTUP-VALIDATES: committed profiles load atomically with explicit status", async () => {
   const byApplication = Object.fromEntries(engine.listProfiles().map((profile) => [profile.application.id, profile]));

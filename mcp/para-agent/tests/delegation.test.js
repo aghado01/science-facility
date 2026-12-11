@@ -9,7 +9,7 @@ import { memoryTransportPair } from "./support/memory-transport.js";
 
 const { Client } = await importDependency("@modelcontextprotocol/sdk/client/index.js");
 
-test("registered delegate delivers exact stdin and scrutinize reads the committed Codex reply", async (t) => {
+test("registered Codex delegation preserves the reply or diagnoses the failed exchange", async (t) => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "para-delegate-")));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const bindings = path.join(root, "bindings");
@@ -31,6 +31,7 @@ test("registered delegate delivers exact stdin and scrutinize reads the committe
       'if (process.argv[2] !== "-" || !process.argv.includes("--json")) process.exit(64);',
       'fs.writeFileSync("stdin.bin", fs.readFileSync(0));',
       'process.stdout.write(fs.readFileSync("stdout.jsonl"));',
+      'if (fs.existsSync("exit-code")) process.exitCode = Number(fs.readFileSync("exit-code", "utf8"));',
     ].join("\n")),
   ]);
   for (const [key, value] of Object.entries({ PARA_WORKSPACE_ROOT: root, PARA_CLIENT_HOST_BINDINGS_DIR: bindings })) {
@@ -72,4 +73,25 @@ test("registered delegate delivers exact stdin and scrutinize reads the committe
   assert.equal(final.type, "response");
   assert.equal(final.phase, "final");
   assert.equal((await call("scrutinize", { ...target, step: final.step })).excerpt.text, metadata.expected_terminal_reply);
+
+  for (const [exit, message, code] of [
+    [1, 'unexpected status 400 Bad Request: {"error":{"message":"PRIVATE","code":"model_not_found","subreason":"model_not_in_accessible_catalog"}}', "CODEX_MODEL_UNAVAILABLE"],
+    [0, "unexpected status 401 Unauthorized: PRIVATE", "CODEX_AUTHENTICATION_FAILED"],
+  ]) {
+    await fs.writeFile(path.join(cwd, "stdout.jsonl"), JSON.stringify({ type: "turn.failed", error: { message } }) + "\n");
+    await fs.writeFile(path.join(cwd, "exit-code"), String(exit));
+    const failure = await client.callTool({ name: "delegate", arguments: {
+      handle, application: "codex", prompt: "fixture", cwd: path.basename(cwd),
+    } });
+    assert.equal(failure.isError, true);
+    assert.doesNotMatch(failure.content[0].text, /PRIVATE/);
+    const body = JSON.parse(failure.content[0].text);
+    assert.equal(body.error.code, code);
+    assert.equal(body.receipt.outcome.code, code);
+    assert.ok(body.error.message.includes(process.version), "include the exact readiness-probed version");
+    assert.equal(body.receipt.status, "failed");
+    assert.equal("reply" in body, false);
+    const listing = await call("scrutinize", { handle, xid: body.receipt.exchange_id });
+    assert.equal(listing.outcome_code, code);
+  }
 });

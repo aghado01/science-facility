@@ -505,8 +505,8 @@ export class AdapterEngine {
       if (!CANONICAL_OUTCOMES.has(outcome)) {
         throw new AdapterError("ADAPTER_TERMINAL_OUTCOME_INVALID", `invalid canonical outcome '${outcome}'`);
       }
-      terminal = { outcome, reply_source: terminalRule.reply_source };
-      if (terminalRule.reply_source.strategy === "event_path") {
+      terminal = { outcome, ...(terminalRule.reply_source && { reply_source: terminalRule.reply_source }) };
+      if (terminalRule.reply_source?.strategy === "event_path") {
         const nativeReply = getByPath(event, terminalRule.reply_source.path);
         if (nativeReply !== undefined && typeof nativeReply !== "string") {
           throw new AdapterError("ADAPTER_TERMINAL_REPLY_INVALID", "native terminal reply must be a string");

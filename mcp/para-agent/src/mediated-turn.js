@@ -1,4 +1,5 @@
 import { canonicalRecord, enrichFinalResponse } from "./normalized-record.ts";
+import { diagnoseCodexFailure } from "./adapters/codex-failure.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual, TextDecoder } from "node:util";
 
@@ -777,6 +778,13 @@ export class MediatedTurnService {
             fault = terminalFault(terminal.outcome);
           }
         }
+      }
+      if (application === "codex" && (fault?.code === "NATIVE_TRANSPORT_NONZERO" || fault?.code === "NATIVE_TERMINAL_FAILED")) {
+        const diagnosis = diagnoseCodexFailure(fault, {
+          frames: frames.frames, stderr: nativeResult.stderr, exitCode: nativeResult.exitCode,
+          observedVersion: invocationDescriptor.readiness.version?.version, verifiedVersions: profile.application.verified_versions,
+        });
+        fault = { ...fault, ...diagnosis };
       }
     } catch (error) {
       fault ??= {

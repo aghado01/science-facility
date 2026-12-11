@@ -383,7 +383,12 @@
     },
     "terminalEvent": {
       "type": "object",
-      "required": ["native_type", "reply_source"],
+      "required": ["native_type"],
+      "if": {
+        "properties": { "outcome": { "enum": ["failed", "interrupted", "timeout"] } },
+        "required": ["outcome"]
+      },
+      "else": { "properties": { "reply_source": {} }, "required": ["reply_source"] },
       "properties": {
         "native_type": { "$ref": "#/$defs/nonEmptyString" },
         "conditions": { "$ref": "#/$defs/conditions" },

@@ -261,6 +261,13 @@ receipt through a metadata listing, bounded excerpt and full final record. The C
 creates a temporary Git workspace. Running any of the three client pilots requires a signed-in
 CLI and can consume account quota. The bounded Codex coverage uses a native-event fixture.
 
+A failed Codex turn reports the CLI version observed by the delegate. The receipt distinguishes
+authentication rejection, model rejection for the current session, and an explicit upgrade
+requirement when the CLI supplies that evidence. A model rejection can also accompany an
+incomplete sign-in or an older CLI with an incompatible model cache. Check the reported
+version, finish interactive sign-in and repeat the pilot with the same model. A successful
+registered turn verifies that those credentials work for that model.
+
 ## Limitations
 
 These are properties of the platform, not bugs in this server. Several were established by direct measurement.

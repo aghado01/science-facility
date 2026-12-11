@@ -8,11 +8,17 @@
   "application": {
     "id": "codex",
     "display_name": "OpenAI Codex CLI",
-    "verified_versions": ["0.147.0"]
+    "verified_versions": ["0.147.0", "0.177.1"]
   },
   "verification": {
     "status": "verified",
     "evidence": [
+      {
+        "kind": "live_stream_probe",
+        "reference": "tests/live-codex.test.js",
+        "observed_at": "2026-12-11T19:29:00Z",
+        "note": "Codex CLI 0.177.1 completed a signed-in turn using the shipped profile. The registered delegate reply and scrutinize full record matched the native agent message."
+      },
       {
         "kind": "live_stream_probe",
         "reference": "tests/fixtures/adapters/codex/0.147.0/stdout.jsonl",
@@ -56,6 +62,10 @@
     "payload_format": "raw_utf8"
   },
   "terminal_events": [
+    {
+      "native_type": "turn.failed",
+      "outcome": "failed"
+    },
     {
       "native_type": "turn.completed",
       "outcome": "completed",
