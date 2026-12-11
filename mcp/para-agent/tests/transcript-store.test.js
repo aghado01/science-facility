@@ -68,6 +68,23 @@ test("read-only open of an unknown session is empty and creates nothing", async 
   await assert.rejects(() => fs.access(path.join(root, ".para-agent")), { code: "ENOENT" });
 });
 
+test("read-only selectors share the opening snapshot until reopen", async (t) => {
+  const options = { workspaceRoot: await tempWorkspace(t), sessionId: "snapshot" };
+  const reader = await TranscriptStore.openReadOnly(options);
+  const writer = await TranscriptStore.openWritable(options);
+  const acceptance = await writer.acceptExchange(acceptanceInput());
+  const { exchange } = await writer.commitExchange(failedCommit(acceptance));
+  await writer.close();
+  assert.equal(await reader.readHeader(), null);
+  assert.deepEqual(await reader.select(), []);
+  await reader.close();
+  await reader.open();
+  const selector = { kind: "exchange", exchangeId: exchange.exchange_id };
+  (await reader.select(selector)).records.length = 0;
+  assert.deepEqual(await reader.select(selector), exchange);
+  await reader.close();
+});
+
 test("contained session keys prevent raw session labels from becoming paths", async (t) => {
   const root = await tempWorkspace(t);
   const store = await TranscriptStore.openWritable({ workspaceRoot: root, sessionId: "../../escape:0.1" });

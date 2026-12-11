@@ -316,6 +316,7 @@ export class TranscriptStore {
 
     if (this.mode === "read-only") {
       const state = await this._scanState();
+      this._readSnapshot = state;
       this._adoptState(state);
       this.initialized = true;
       return this;
@@ -344,6 +345,7 @@ export class TranscriptStore {
   async close() {
     await this._writeTail.catch(() => {});
     if (this._lease) await this._releaseWriterLease();
+    this._readSnapshot = null;
     this.initialized = false;
   }
 
@@ -695,18 +697,23 @@ export class TranscriptStore {
     });
   }
 
-  async readHeader() {
+  // A read-only open pins one validated snapshot until close. Writers see later commits.
+  async _readState() {
     await this._ensureOpen();
+    if (this._readSnapshot) return this._readSnapshot;
     const state = await this._scanState();
     this._adoptState(state);
+    return state;
+  }
+
+  async readHeader() {
+    const state = await this._readState();
     return state.header ? structuredClone(state.header) : null;
   }
 
   async select(selector = { kind: "summary" }) {
-    await this._ensureOpen();
     assertKnownKeys(selector, new Set(["kind", "exchangeId", "recordKind", "step"]), "transcript selector");
-    const state = await this._scanState();
-    this._adoptState(state);
+    const state = await this._readState();
     if (!state.exists) {
       return selector.kind === "summary" || selector.kind === undefined ? [] : null;
     }

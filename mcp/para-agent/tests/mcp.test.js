@@ -277,6 +277,35 @@ test("MCP wire exposes thin delegate/scrutiny semantics and preserves console sc
     });
     await statusStore.close();
     statusStore = null;
+    const scan = TranscriptStore.prototype._scanState;
+    let scans = 0;
+    TranscriptStore.prototype._scanState = function () {
+      scans++;
+      return scan.call(this);
+    };
+    try {
+      const inspect = async (args) => {
+        scans = 0;
+        const result = await client.callTool({ name: "scrutinize", arguments: { handle: statusHandle, ...args } });
+        assert.notEqual(result.isError, true, result.content[0]?.text);
+        assert.equal(scans, 1, JSON.stringify(args));
+        return parsedResult(result);
+      };
+      const xid = acceptance.exchange_id;
+      assert.deepEqual((await inspect({})).exchanges.map((row) => row.exchange_id), [xid, unrelated.exchange_id]);
+      const all = await inspect({ xid, filter: "all" });
+      assert.equal(all.records[0].text, acceptance.prompt.text);
+      assert.deepEqual((await inspect({ xid, step: 0 })).record, all.records[0]);
+      assert.equal((await inspect({ xid, step: all.count })).record, null);
+      assert.equal((await inspect({ xid })).records[0].type, "prompt");
+      for (const filter of ["thinking", "tools", "failures"]) {
+        assert.deepEqual((await inspect({ xid, filter })).records, []);
+      }
+      const missing = xid + "-suffix";
+      assert.deepEqual(await inspect({ xid: missing }), { xid: missing, found: false, record: null, records: [] });
+    } finally {
+      TranscriptStore.prototype._scanState = scan;
+    }
     const transcriptBeforeStatus = await fs.readFile(cleanupPaths[0]);
     const walBeforeStatus = await fs.readFile(cleanupPaths[1]);
 

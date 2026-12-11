@@ -989,7 +989,7 @@ server.registerTool(
       if (!exchange) return reply({ xid, found: false, record: null, records: [] });
 
       if (step !== undefined) {
-        const stepRecord = await store.select({ kind: "step", exchangeId: xid, step });
+        const stepRecord = exchange.records[step] ?? null;
         return reply({
           xid,
           found: true,
@@ -1002,18 +1002,18 @@ server.registerTool(
       let records;
       switch (filter) {
         case "tools":
-          records = (await store.select({ kind: "records", exchangeId: xid }))
+          records = exchange.records
             .filter((record) => record._type === "tool_call" || record._type === "tool_result");
           break;
         case "thinking":
-          records = await store.select({ kind: "records", exchangeId: xid, recordKind: "thinking" });
+          records = exchange.records.filter((record) => record._type === "thinking");
           break;
         case "failures":
-          records = (await store.select({ kind: "records", exchangeId: xid }))
+          records = exchange.records
             .filter((record) => ["tool_call", "tool_result"].includes(record._type) && record.status !== "completed");
           break;
         case "summary":
-          records = (await store.select({ kind: "records", exchangeId: xid })).map((record, index) => ({
+          records = exchange.records.map((record, index) => ({
             step: index,
             type: record._type,
             name: record.tool_name ?? record.phase,
@@ -1023,7 +1023,7 @@ server.registerTool(
           break;
         case "all":
         default:
-          records = await store.select({ kind: "records", exchangeId: xid });
+          records = exchange.records;
           break;
       }
 
