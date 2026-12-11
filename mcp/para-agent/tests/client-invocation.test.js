@@ -181,6 +181,23 @@ test("READINESS-CURRENT-VERSION: omitted pins accept the observed executable ver
   assert.equal(readiness.version.state, "passed");
   assert.equal(readiness.version.version, "2.1.232");
 
+  for (const [applicationId, banner, version] of [
+    ["codex", "codex-cli 0.147.0\r\n", "0.147.0"],
+    ["claude", "2.1.232 (Claude Code)\n", "2.1.232"],
+  ]) {
+    const check = (text, supportedVersions) => runReadiness({
+      integrationRevision: "integration-r1",
+      ...compileInvocationRecipe(invocationInput({
+        modeProfile, resolved: { applicationId, supportedVersions },
+      })).recipe.readiness,
+      executor: async () => ({ exitCode: 0, stdout: Buffer.from(text), stderr: Buffer.alloc(0) }),
+    });
+    assert.equal((await check(banner, [version])).version.version, version);
+    await assert.rejects(check(banner, ["1.0.0"]), { code: "READINESS_VERSION_UNSUPPORTED" });
+    await assert.rejects(check(banner + "extra", []), { code: "READINESS_MALFORMED" });
+    await assert.rejects(check("other-cli 1.0.0", []), { code: "READINESS_MALFORMED" });
+  }
+
   const pinned = compileInvocationRecipe(invocationInput({ modeProfile }));
   await assert.rejects(() => runReadiness({
     integrationRevision: "integration-r1",

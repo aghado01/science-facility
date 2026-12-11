@@ -1,3 +1,4 @@
+import { compileProbeRequest, executeProbe } from "./probe-executor.ts";
 import { TextDecoder } from "node:util";
 
 import { ClientIntegrationError } from "./errors.js";
@@ -344,7 +345,7 @@ function safeFactNames(dimension, value) {
   return [...names];
 }
 
-function profileParser({ dimension, parser, safeFacts, effectiveAllowedVersions }) {
+function profileParser({ applicationId, dimension, parser, safeFacts, effectiveAllowedVersions }) {
   const successCodes = new Set(normalizeSuccessCodes(parser));
   if (!["exit_code", "utf8_text", "json"].includes(parser.kind)) fail("READINESS_MALFORMED", dimension);
   let exitBooleanFact;
@@ -379,6 +380,11 @@ function profileParser({ dimension, parser, safeFacts, effectiveAllowedVersions 
       if (text.endsWith("\r\n")) text = text.slice(0, -2);
       else if (text.endsWith("\n")) text = text.slice(0, -1);
       if (text.includes("\r") || text.includes("\n")) fail("READINESS_MALFORMED", dimension);
+      if (dimension === "version") {
+        const banner = applicationId === "codex" ? /^codex-cli (\d+\.\d+\.\d+[-+.\w]*)$/
+          : applicationId === "claude" ? /^(\d+\.\d+\.\d+[-+.\w]*) \(Claude Code\)$/ : null;
+        text = banner?.exec(text)?.[1] ?? text;
+      }
       facts = { [safeFacts[0]]: token(text, dimension) };
     } else if (parser.kind === "json") {
       facts = normalizeFacts(dimension, parseStrictJsonObject(stdout, {
@@ -399,6 +405,7 @@ function profileParser({ dimension, parser, safeFacts, effectiveAllowedVersions 
 
 /** Translate a schema readiness profile into private executable runner probes. */
 export function compileReadinessProfile(profile, {
+  applicationId,
   executable,
   effectiveAllowedVersions,
 } = {}) {
@@ -441,9 +448,7 @@ export function compileReadinessProfile(profile, {
       fail("READINESS_MALFORMED", probe.dimension);
     }
     const safeFacts = safeFactNames(probe.dimension, probe.safe_facts);
-    const request = probe.kind === "command"
-      ? freeze({ kind: "command", executable, argv: [...fixedArgs], probe_id: id })
-      : freeze({ kind: "static", probe_id: id });
+    const request = freeze(compileProbeRequest(probe.kind, id, executable, fixedArgs));
     return freeze({
       dimension: probe.dimension,
       evidenceKind: `profile_${probe.kind}_${probe.parser?.kind ?? "invalid"}`,
@@ -451,6 +456,7 @@ export function compileReadinessProfile(profile, {
       timeoutMs: positiveInteger(probe.timeout_ms, undefined, probe.dimension),
       maxOutputBytes: positiveInteger(probe.max_output_bytes, undefined, probe.dimension),
       parse: profileParser({
+        applicationId,
         dimension: probe.dimension,
         parser: probe.parser,
         safeFacts,
@@ -490,12 +496,7 @@ async function executeBounded(probe, executor, defaults) {
   const operation = Promise.resolve().then(async () => {
     let raw;
     try {
-      raw = await executor({
-        dimension: probe.dimension,
-        request: probe.request,
-        signal: controller.signal,
-        maxOutputBytes,
-      });
+      raw = await executeProbe(executor, probe, controller.signal, maxOutputBytes);
     } catch {
       return { kind: controller.signal.aborted ? "aborted" : "execution_failed" };
     }

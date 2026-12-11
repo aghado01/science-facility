@@ -221,6 +221,7 @@ export function compileInvocationRecipe(input) {
   });
   const executable = safeString(resolved.hostBinding?.executable?.path);
   const translatedReadiness = compileReadinessProfile(modeProfile.readiness, {
+    applicationId: resolved.applicationId,
     executable,
     effectiveAllowedVersions: effectiveAllowedVersions(resolved),
   });

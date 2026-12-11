@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -81,12 +83,25 @@ function isContained(root, candidate, paths) {
   return relative === "" || (!relative.startsWith(`..${paths.sep}`) && relative !== ".." && !paths.isAbsolute(relative));
 }
 
-function defaultReparseInspection({ stats, platform }) {
+const runFile = promisify(execFile);
+
+async function defaultReparseInspection({ physicalPath, stats, platform, fsOps }) {
   if (typeof stats.isSymbolicLink === "function" && stats.isSymbolicLink()) return "reparse";
   if (typeof stats.isReparsePoint === "function") return stats.isReparsePoint() ? "reparse" : "passed";
   if (typeof stats.isReparsePoint === "boolean") return stats.isReparsePoint ? "reparse" : "passed";
   if (typeof stats.reparsePoint === "boolean") return stats.reparsePoint ? "reparse" : "passed";
-  return platform === "win32" ? "unknown" : "passed";
+  if (platform !== "win32") return "passed";
+  // Node lstat identifies links and junctions, but does not expose every reparse tag.
+  if (process.platform !== "win32" || fsOps !== fs || !process.env.SystemRoot) return "unknown";
+  const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const { stdout } = await runFile(powershell, [
+    "-NoProfile", "-NonInteractive", "-Command",
+    "[int]([IO.File]::GetAttributes($env:PARA_INSPECT_PATH) -band [IO.FileAttributes]::ReparsePoint)",
+  ], {
+    env: { ...process.env, PARA_INSPECT_PATH: physicalPath },
+    windowsHide: true, timeout: 5000, maxBuffer: 4096,
+  });
+  return stdout.trim() === "0" ? "passed" : "reparse";
 }
 
 async function inspectPhysicalDirectory({
@@ -104,7 +119,7 @@ async function inspectPhysicalDirectory({
   }
   let inspection;
   try {
-    inspection = await inspectReparse({ physicalPath, stats, platform });
+    inspection = await inspectReparse({ physicalPath, stats, platform, fsOps });
   } catch (error) {
     if (error instanceof ClientIntegrationError) throw error;
     fail("CLIENT_CWD_REPARSE", "cwd reparse status could not be proven safe");

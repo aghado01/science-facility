@@ -569,9 +569,12 @@ test("WORKSPACE-REPARSE-ACTUAL: inward and outward directory links reject withou
   await symlink(inwardTarget, path.join(root, "inward-link"), linkType);
   await symlink(outside, path.join(root, "outward-link"), linkType);
 
+  const workspace = { id: "primary", root };
+  const ordinary = await resolveWorkspace({ workspace, cwd: "inward-target" });
+  assert.equal(ordinary.private.cwd, inwardTarget);
   for (const cwd of ["inward-link", "outward-link"]) {
     await assert.rejects(
-      resolveWorkspace({ workspace: { id: "primary", root }, cwd, inspectReparse: provenLstatInspection }),
+      resolveWorkspace({ workspace, cwd }),
       hasCode("CLIENT_CWD_REPARSE"),
       cwd,
     );

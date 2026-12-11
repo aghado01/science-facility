@@ -7,9 +7,14 @@
 
 import { spawn } from "node:child_process";
 
-export interface ProbeRequest {
-  readonly executable: string;
-  readonly args: readonly string[];
+export type ProbeRequest =
+  | { readonly kind: "command"; readonly executable: string; readonly argv: readonly string[]; readonly probe_id: string }
+  | { readonly kind: "static"; readonly probe_id: string };
+
+export function compileProbeRequest(kind: ProbeRequest["kind"], id: string, executable: string, argv: string[]): ProbeRequest {
+  return kind === "command"
+    ? { kind, executable, argv: [...argv], probe_id: id }
+    : { kind, probe_id: id };
 }
 
 export interface ProbeExecutionContext {
@@ -23,29 +28,33 @@ export interface ProbeResult {
   readonly stderr: Buffer;
 }
 
-export interface ProbeExecutorOptions {
-  readonly signal?: AbortSignal;
-  readonly timeoutMs?: number;
-  readonly maxOutputBytes?: number;
+interface Probe {
+  readonly dimension: string;
+  readonly request: ProbeRequest;
 }
 
-export function createProcessProbeExecutor(context: ProbeExecutionContext) {
-  return async function executeProbe(
-    request: ProbeRequest,
-    options: ProbeExecutorOptions = {},
-  ): Promise<ProbeResult> {
-    const maxBytes = options.maxOutputBytes ?? 64 * 1024;
-    const signal = options.signal;
+export type ProbeExecutor = (input: Probe & {
+  readonly signal: AbortSignal;
+  readonly maxOutputBytes: number;
+}) => Promise<ProbeResult>;
+
+export function executeProbe(executor: ProbeExecutor, probe: Probe, signal: AbortSignal, maxOutputBytes: number) {
+  return executor({ dimension: probe.dimension, request: probe.request, signal, maxOutputBytes });
+}
+
+export function createProcessProbeExecutor(context: ProbeExecutionContext): ProbeExecutor {
+  return async ({ request, signal, maxOutputBytes: maxBytes }) => {
+    if (request.kind !== "command") throw new Error("expected command probe");
 
     return new Promise<ProbeResult>((resolve, reject) => {
-      if (signal?.aborted) {
+      if (signal.aborted) {
         reject(new Error("probe aborted"));
         return;
       }
 
       let child;
       try {
-        child = spawn(request.executable, [...request.args], {
+        child = spawn(request.executable, [...request.argv], {
           cwd: context.cwd,
           env: { ...context.environment },
           shell: false,
@@ -68,7 +77,7 @@ export function createProcessProbeExecutor(context: ProbeExecutionContext) {
           child.kill("SIGTERM");
         } catch {}
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
+      signal.addEventListener("abort", onAbort, { once: true });
 
       const collect = (bucket: Buffer[]) => (chunk: Buffer | string) => {
         const raw = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -89,14 +98,14 @@ export function createProcessProbeExecutor(context: ProbeExecutionContext) {
       child.once("error", (error) => {
         if (settled) return;
         settled = true;
-        signal?.removeEventListener("abort", onAbort);
+        signal.removeEventListener("abort", onAbort);
         reject(error);
       });
 
       child.once("close", (code) => {
         if (settled) return;
         settled = true;
-        signal?.removeEventListener("abort", onAbort);
+        signal.removeEventListener("abort", onAbort);
         if (overflowed) {
           reject(new Error("probe output exceeded maxOutputBytes"));
           return;
