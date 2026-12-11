@@ -71,7 +71,7 @@ which recipe produced it.
 | Shelf | Recipe | Payload | State |
 |---|---|---|---|
 | node | `brewery/node/` — runtime archive pins, npm lock, and restore script | `deps/bin/node/` and `deps/node_modules/` | **complete** |
-| nu | — | `deps/bin/nu/` | **no recipe** — hand-deposited |
+| nu | [pin and restore script](nu/) | `deps/bin/nu/` | **complete** |
 | mux | — | `deps/bin/mux/` | **no recipe** — hand-deposited |
 
 ### node
@@ -96,24 +96,16 @@ Source and tests use `src/node-modules.ts` to resolve dependencies against the s
 To move dependency versions deliberately: edit `package.json` here, regenerate the lock with npm,
 review the lock diff, then run the restore recipe.
 
-## Recipes not yet written
+### nu
 
-nu and mux were **hand-deposited** into the tree, not acquired by any recipe, so neither survives a
-clean clone. This is the same category codex-scientiae records for `tectonic` and `pdfpig`: shelves
-that predate the rule, kept honest by writing down the pin so it is not lost with the binary.
+Run `pwsh -NoProfile -File ./brewery/nu/restore-nu.ps1` from the package root.
+The script verifies the SHA-256 of each downloaded or cached archive against
+[pin.json](nu/pin.json), stages the distribution under `build/nu/`, and checks
+the exact version and a Nu pipeline before and after installation. Remove the
+cached archive if verification fails. Stop any running package-local Nu processes
+before replacing the distribution. Unix platforms require tar.
 
-| Shelf | Deposited version | Upstream |
-|---|---|---|
-| nu | `0.114.1` | nushell GitHub releases, `nu-{version}-x86_64-pc-windows-msvc.zip` |
-| mux | `tmux 3.3.7` | vendored psmux/tmux build |
+### mux
 
-Until `restore-nu.ps1` and `restore-mux.ps1` exist, the working-tree copies are the only ones —
-do not delete them.
-
-## Not yet built
-
-The conventions above describe the shape the tree already has. What is missing is machinery, not
-layout:
-
-- **No restore script for nu and mux.** node has complete pins and a working restore script; nu and
-  mux have neither.
+The psmux build reporting `tmux 3.3.7` is still hand-deposited.
+Keep the working copy until a restore recipe exists.

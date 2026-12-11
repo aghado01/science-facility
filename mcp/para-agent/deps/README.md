@@ -35,7 +35,7 @@ that something was in the wrong directory.
 |---|---|---|
 | `deps/bin/node/` | versioned Node distributions with bundled npm | `brewery/node/runtime.json` and `restore-node.ps1` in local mode |
 | `deps/node_modules/` | the locked dependency graph for `PARA_NODE_MODULES=local` | `brewery/node/` (`restore-node.ps1`) |
-| `deps/bin/nu/` | nushell `0.114.1` and its plugins | none — hand-deposited |
+| `deps/bin/nu/` | Nushell and its bundled plugins | `brewery/nu/pin.json` and `restore-nu.ps1` |
 | `deps/bin/mux/` | `tmux 3.3.7` | none — hand-deposited |
 
 ## Direct consumption

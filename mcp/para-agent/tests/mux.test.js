@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { Mux, MuxError } from "../src/mux.js";
+import { Mux, MuxError, resolveNuBin } from "../src/mux.js";
+
+test("an explicit Nu path takes precedence over the packaged runtime", (t) => {
+  const original = process.env.PARA_NU_BIN;
+  t.after(() => {
+    if (original === undefined) delete process.env.PARA_NU_BIN;
+    else process.env.PARA_NU_BIN = original;
+  });
+  process.env.PARA_NU_BIN = process.execPath;
+  assert.equal(resolveNuBin(), process.execPath);
+});
 
 test("MuxError preserves bounded timeout evidence", async () => {
   const timeoutMs = 100;

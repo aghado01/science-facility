@@ -60,18 +60,8 @@ function resolveBin() {
 
 export function resolveNuBin() {
   if (process.env.PARA_NU_BIN) return resolvePath(process.env.PARA_NU_BIN);
-  const nuCandidates = [
-    path.join(process.cwd(), "mcp", "para-agent", "deps", "bin", "nu", "nu.exe"),
-    path.join(process.cwd(), "deps", "bin", "nu", "nu.exe"),
-    path.join(PACKAGE_ROOT, "deps", "bin", "nu", "nu.exe"),
-    path.join(process.cwd(), "mcp", "para-agent", "deps", "bin", "nu", "nu"),
-    path.join(process.cwd(), "deps", "bin", "nu", "nu"),
-    path.join(PACKAGE_ROOT, "deps", "bin", "nu", "nu"),
-  ];
-  for (const cand of nuCandidates) {
-    if (existsSync(cand)) return cand;
-  }
-  return "nu";
+  const local = path.join(PACKAGE_ROOT, "deps", "bin", "nu", process.platform === "win32" ? "nu.exe" : "nu");
+  return existsSync(local) ? local : "nu";
 }
 
 export class MuxError extends Error {
