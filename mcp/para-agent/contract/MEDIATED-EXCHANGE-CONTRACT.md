@@ -333,7 +333,7 @@ The public `delegate` receipt includes the requested `handle` and the committed
 read without transferring the exchange. The handle is added on return only.
 
 With just a handle, `scrutinize` lists exchanges. With `xid`, choose either
-a filter or a step. The default `summary` lists all record metadata in ledger
+a filter or a step. The default `summary` pages through record metadata in ledger
 order. `thinking` and `tools` restrict the list to their respective record types.
 `failures` selects tool calls and results with status `failed`. Pending, running,
 and cancelled tool records remain visible under `tools`. Counts measure records.
@@ -346,6 +346,38 @@ the name of the unique call with that ID, or null for missing or ambiguous
 matches. Filtering never renumbers steps. Exchange `status`, optional
 `outcome_code`, `trace.complete`, and `trace.omission_codes` accompany even an
 empty list. An incomplete trace can hide failures.
+
+### Listing pages
+
+Session exchanges and all four record listings accept `limit` (1–64, default
+16) and an opaque `cursor`. Every found listing returns `count` rows on this
+page and the scan's matching row `total`. The invariant is
+`omitted_before + count + omitted_after = total`. These counts concern matching
+rows only, independently of trace omissions and step payload bytes. An empty
+match has zero counts and a null `next_cursor`.
+
+Pass `next_cursor` back as `cursor` with the same handle, exchange and filter.
+The limit may change between calls. Stop at null. A cursor addresses the next
+matching row, never a step or an exchange index. The host checks the scope,
+position, header and validated exchange digests on every resume. Session scans
+pin the original committed prefix, so later appends appear only in a fresh
+scan. Record scans pin the selected exchange. Invalid or stale cursors fail
+explicitly. This checksum is for consistency, not authorization. No reader
+state is persisted.
+
+Every successful listing fits **8192 UTF-8 bytes** measured as
+`JSON.stringify(callToolResult)`, including the escaped MCP text block and
+excluding the JSON-RPC transport envelope. The host may return fewer rows
+than the requested limit. If one row alone would exceed the budget, the host
+can omit `tool_name`, `tool_use_id`, `application_id` or `model_id`, naming the
+removed fields in `omitted_fields`. Original steps and exchange IDs remain
+intact. If required metadata alone cannot fit, the tool returns an error
+without skipping a row. This is a response bound. Each request still validates
+the complete ledger and WAL.
+
+### Step reads
+
+Step reads reject `limit` and `cursor`. The listing ceiling does not apply to them.
 
 With `xid` and `step`, the default is a 512-byte excerpt. Set `maxBytes` (4–65536)
 to change the budget. The response contains `xid`, `found`, `step`, and `excerpt` (null for a

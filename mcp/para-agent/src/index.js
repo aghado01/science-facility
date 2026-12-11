@@ -23,7 +23,8 @@ import { Journal } from "./journal.js";
 import { runCaptured, finalizeOpenTurns, requestCancel, CAPTURE_DIALECTS } from "./capture.js";
 import { getNuProfileConfig } from "./profiles.js";
 import { TranscriptStore } from "./transcript.js";
-import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES, projectRecords, stepExcerpt, stepRecord } from "./transcript-views.ts";
+import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES, stepExcerpt, stepRecord } from "./transcript-views.ts";
+import { DEFAULT_LIST_LIMIT, MAX_LIST_BYTES, MAX_LIST_LIMIT, listingReply } from "./transcript-listing.ts";
 import { AdapterEngine } from "./adapters.js";
 import { ConversationGate } from "./conversation-gate.js";
 import { isWellFormedUnicode, sessionOf } from "./identity.js";
@@ -958,13 +959,18 @@ server.registerTool(
     title: "Inspect exchange details (Progressive Disclosure)",
     description:
       "Inspect a committed mediation exchange. Use failures for failed tools or summary for all steps. " +
-      "Lists contain metadata only. Pass a returned step with the same handle and xid to drill down. " +
+      "Lists contain metadata only. Repeat the same listing with cursor set to next_cursor until null. " +
+      "Pass a returned step with the same handle and xid to drill down. " +
       "A step returns a bounded excerpt. Set full to true with a step only when you need the entire record.",
     inputSchema: {
       handle: canonicalIdentityInput("handle").describe("Pane target or session name."),
       xid: z.string().min(1).optional().describe("Use receipt.exchange_id. If omitted, returns exchange summaries."),
       filter: z.enum(["summary", "thinking", "tools", "failures"]).optional()
         .describe("List step metadata within xid. Defaults to summary. Failures selects failed calls and results."),
+      limit: z.number().int().min(1).max(MAX_LIST_LIMIT).optional()
+        .describe(`Maximum listing rows (default ${DEFAULT_LIST_LIMIT}). Pages also stop at ${MAX_LIST_BYTES} serialized bytes.`),
+      cursor: z.string().min(1).max(100).optional()
+        .describe("Use next_cursor with the same handle, xid and filter to resume the original listing."),
       step: z.number().int().min(0).optional().describe("Read an original zero-based step within xid."),
       full: z.boolean().optional().describe("Return the entire step record without a size limit. Excludes offset and maxBytes."),
       maxBytes: z.number().int().min(4).max(MAX_EXCERPT_BYTES).optional()
@@ -972,11 +978,14 @@ server.registerTool(
       offset: z.number().int().min(0).optional().describe("Resume a step at excerpt.next_offset (UTF-8 bytes)."),
     },
   },
-  async ({ handle, xid, filter, step, full, maxBytes, offset }, extra) => {
+  async ({ handle, xid, filter, limit, cursor, step, full, maxBytes, offset }, extra) => {
     let store = null;
     try {
       if ((filter || step !== undefined) && !xid) throw new Error("filter and step require xid.");
       if (filter && step !== undefined) throw new Error("Choose a filter or an original step.");
+      if (step !== undefined && (limit !== undefined || cursor !== undefined)) {
+        throw new Error("limit and cursor apply only to listings. Use maxBytes and offset for a step.");
+      }
       if (step === undefined && (full || maxBytes !== undefined || offset !== undefined)) {
         throw new Error("full, maxBytes and offset require a step.");
       }
@@ -984,49 +993,25 @@ server.registerTool(
         throw new Error("A full record cannot be combined with maxBytes or offset.");
       }
       store = await readOnlyTranscriptFor(handle);
-      if (!xid) {
-        const [header, summaries] = await Promise.all([
-          store.readHeader(),
-          store.select({ kind: "summary" }, extra.signal),
-        ]);
-        return reply({
-          session: sessionOf(handle),
-          found: header !== null,
-          exchanges: summaries,
-        });
+      if (step === undefined) {
+        const listing = await store.listPage({ handle, xid, filter, limit, cursor }, extra.signal);
+        const missing = xid ? { xid, found: false } : { session: sessionOf(handle), found: false, exchanges: [] };
+        return listingReply(listing, missing, reply);
       }
 
       const exchange = await store.select({ kind: "exchange", exchangeId: xid });
       if (!exchange) return reply({ xid, found: false });
 
-      if (step !== undefined && !full) {
+      if (!full) {
         const excerpt = await stepExcerpt(exchange, step, maxBytes, offset, extra.signal);
         return reply({ xid, found: true, step, excerpt });
       }
-      if (step !== undefined) {
-        return reply({
-          xid,
-          found: true,
-          step,
-          record: await stepRecord(exchange.records, step, extra.signal),
-          trace: exchange.trace,
-        });
-      }
-
-      const view = filter ?? "summary";
-      const records = await projectRecords(exchange.records, view, extra.signal);
       return reply({
         xid,
         found: true,
-        filter: view,
-        status: exchange.status,
-        outcome_code: exchange.outcome?.code,
-        trace: {
-          complete: exchange.trace.complete,
-          omission_codes: exchange.trace.omissions.map(({ code }) => code),
-        },
-        count: records.length,
-        records,
+        step,
+        record: await stepRecord(exchange.records, step, extra.signal),
+        trace: exchange.trace,
       });
     } catch (err) {
       return fail(err);

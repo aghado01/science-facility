@@ -24,10 +24,12 @@ export function recordMetadata(records: TranscriptRecord[]) {
     ({ _type, tool_name, tool_use_id, status, phase, observed_at, source }));
 }
 
-type Filter = "tools" | "thinking" | "failures" | "summary";
+export type Filter = "tools" | "thinking" | "failures" | "summary";
+interface Window { from: number; limit: number }
 
-function project(view: Filter | "step" | "exchanges", rows: unknown[], signal?: AbortSignal, step?: number): Promise<unknown[]> {
-  const input = JSON.stringify({ view, rows, step });
+function project(view: Filter | "step" | "exchanges", rows: unknown[], signal?: AbortSignal,
+  options: { step?: number; page?: Window } = {}): Promise<{ total: number; rows: unknown[] }> {
+  const input = JSON.stringify({ view, rows, ...options });
   return new Promise((resolve, reject) => {
     const child = execFile(resolveNuBin(),
       ["--no-config-file", "--no-std-lib", "--stdin", script],
@@ -39,8 +41,12 @@ function project(view: Filter | "step" | "exchanges", rows: unknown[], signal?: 
           return;
         }
         try {
-          const result: unknown = JSON.parse(stdout);
-          if (Array.isArray(result)) return resolve(result);
+          const result = JSON.parse(stdout);
+          const { from = 0, limit = rows.length } = options.page ?? {};
+          if (Number.isSafeInteger(result.total) && result.total >= from && result.total <= rows.length
+              && Array.isArray(result.rows) && result.rows.length === Math.min(limit, result.total - from)) {
+            return resolve(result);
+          }
         } catch { /* malformed output is a provider failure */ }
         reject(new Error("Invalid transcript view response."));
       });
@@ -49,7 +55,7 @@ function project(view: Filter | "step" | "exchanges", rows: unknown[], signal?: 
   });
 }
 
-interface Exchange {
+export interface Exchange {
   exchange_id: string;
   exchange_index: number;
   exchange_start: string;
@@ -58,7 +64,8 @@ interface Exchange {
   records: TranscriptRecord[];
   application?: { id: string };
   model?: { id: string };
-  trace: { complete: boolean; omissions: unknown[] };
+  outcome?: { code: string };
+  trace: { complete: boolean; omissions: { code: string }[] };
 }
 
 export async function summarizeExchanges(exchanges: Exchange[], signal?: AbortSignal) {
@@ -76,7 +83,7 @@ export async function summarizeExchanges(exchanges: Exchange[], signal?: AbortSi
     trace_complete: exchange.trace.complete,
     omissions: exchange.trace.omissions.length,
   }));
-  const result = await project("exchanges", rows, signal);
+  const { rows: result } = await project("exchanges", rows, signal);
   if (result.length !== rows.length || result.some((row, i) =>
     !row || typeof row !== "object" || !("exchange_id" in row) || row.exchange_id !== rows[i]?.exchange_id)) {
     throw new Error("Invalid exchange summary returned by Nu.");
@@ -92,25 +99,27 @@ function payloadOf(record: TranscriptRecord) {
   return { field, format: raw ? "text" : "json", text: raw ? value : JSON.stringify(value) };
 }
 
-export async function projectRecords(records: TranscriptRecord[], filter: Filter, signal?: AbortSignal) {
-  const result = await project(filter, recordMetadata(records), signal);
-  if (filter === "summary" && result.length !== records.length) {
+export async function projectRecords(records: TranscriptRecord[], filter: Filter, page: Window, signal?: AbortSignal) {
+  const { total, rows } = await project(filter, recordMetadata(records), signal, { page });
+  if (filter === "summary" && total !== records.length) {
     throw new Error("Incomplete transcript summary returned by Nu.");
   }
-  let previous = -1;
-  return result.map((row) => {
+  let previous = page.from - 1;
+  const result = rows.map((row, i) => {
     if (!row || typeof row !== "object" || !("step" in row) || !("type" in row)
         || typeof row.step !== "number" || !Number.isSafeInteger(row.step) || row.step <= previous
-        || row.step >= records.length || row.type !== records[row.step]!._type) {
+        || row.step >= records.length || row.type !== records[row.step]!._type
+        || (filter === "summary" && row.step !== page.from + i)) {
       throw new Error("Invalid transcript metadata returned by Nu.");
     }
     previous = row.step;
     return { ...row, bytes: Buffer.byteLength(payloadOf(records[row.step]!).text) };
   });
+  return { total, rows: result };
 }
 
 export async function stepRecord(records: TranscriptRecord[], step: number, signal?: AbortSignal) {
-  const result = await project("step", recordMetadata(records), signal, step);
+  const { rows: result } = await project("step", recordMetadata(records), signal, { step });
   if (step >= records.length && !result.length) return null;
   if (result.length !== 1 || result[0] !== step || !records[step]) {
     throw new Error("Invalid transcript step returned by Nu.");

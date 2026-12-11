@@ -10,7 +10,7 @@ import { MediatedTurnError } from "../src/mediated-turn.js";
 import { TranscriptStore } from "../src/transcript.js";
 import { memoryTransportPair } from "./support/memory-transport.js";
 import { validInvocationDescriptor } from "./support/fixtures.js";
-import { commitScrutinyFixture, largeResult } from "./support/scrutiny-fixture.js";
+import { appendScrutinyExchange, commitScrutinyFixture, largeResult } from "./support/scrutiny-fixture.js";
 
 const { Client } = await importDependency("@modelcontextprotocol/sdk/client/index.js");
 
@@ -524,6 +524,117 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
         if (previous === undefined) delete process.env.PARA_NU_BIN;
         else process.env.PARA_NU_BIN = previous;
       }
+    });
+
+    await t.test("public listings retain their original scan and step references across pages", async (t) => {
+      const handle = "paged";
+      const writer = await TranscriptStore.openWritable({ workspaceRoot, sessionId: handle });
+      t.after(() => writer.close());
+      const empty = parsedResult(await client.callTool({ name: "scrutinize", arguments: { handle } }));
+      assert.deepEqual(empty, {
+        session: handle, found: true, count: 0, total: 0, omitted_before: 0, omitted_after: 0,
+        next_cursor: null, exchanges: [],
+      });
+      const append = async (records) => (await appendScrutinyExchange(writer, handle, records)).receipt.exchange_id;
+      const ids = [];
+      for (let i = 0; i < 20; i++) ids.push(await append());
+      const records = [];
+      for (let i = 0; i < 41; i++) {
+        const id = `call-${i}`;
+        records.push(
+          { _type: "thinking", text: `thought ${i}` },
+          { _type: "tool_call", tool_name: "look up", tool_use_id: id, input: { i }, status: "completed" },
+          { _type: "tool_result", tool_use_id: id, result: `answer ${i}`, status: i % 3 ? "failed" : "completed" },
+        );
+      }
+      const xid = await append(records);
+      ids.push(xid);
+      const call = (args) => client.callTool({ name: "scrutinize", arguments: { handle, ...args } });
+      async function read(args) {
+        const result = await call(args);
+        assert.notEqual(result.isError, true, result.content[0].text);
+        const bytes = Buffer.byteLength(JSON.stringify(result));
+        assert.ok(bytes <= 8192);
+        return { page: parsedResult(result), bytes };
+      }
+      async function scan(args, expected, afterFirst) {
+        const seen = [];
+        let cursor;
+        do {
+          const { page, bytes } = await read({ ...args, cursor });
+          const rows = page.exchanges ?? page.records;
+          assert.equal(page.total, expected.length);
+          assert.equal(page.omitted_before, seen.length);
+          assert.equal(page.count, rows.length);
+          assert.ok(page.count > 0 && page.count <= (args.limit ?? 16));
+          seen.push(...rows.map((row) => row.exchange_id ?? row.step));
+          assert.equal(page.omitted_after, expected.length - seen.length);
+          assert.equal(page.next_cursor === null, seen.length === expected.length);
+          if (!cursor) {
+            t.diagnostic(`${args.filter ?? (args.xid ? "summary" : "session")} first page: ${bytes} serialized bytes, ${page.count}/${page.total} rows`);
+            assert.ok(page.next_cursor);
+            await afterFirst?.(page);
+          }
+          cursor = page.next_cursor;
+        } while (cursor !== null);
+        assert.deepEqual(seen, expected);
+      }
+      let appended, originalCursor;
+      await scan({}, ids, async (first) => {
+        originalCursor = first.next_cursor;
+        appended = await append();
+        const replay = await read({ cursor: first.next_cursor, limit: 1 });
+        assert.equal(replay.page.exchanges[0].exchange_id, ids[first.count]);
+        assert.equal(replay.page.total, ids.length);
+      });
+      await scan({}, [...ids, appended]);
+      const steps = records.map((_, i) => i + 1);
+      await scan({ xid }, [0, ...steps, steps.length + 1]);
+      await scan({ xid, filter: "thinking" }, steps.filter((step) => step % 3 === 1));
+      await scan({ xid, filter: "tools" }, steps.filter((step) => step % 3 !== 1));
+      const failed = steps.filter((step) => records[step - 1].status === "failed");
+      await scan({ xid, filter: "failures" }, failed, async (first) => {
+        const cursor = first.next_cursor;
+        const next = await read({ xid, filter: "failures", cursor });
+        const { step, tool_name } = next.page.records[0];
+        assert.equal(tool_name, "look up");
+        assert.equal((await read({ xid, step })).page.excerpt.text, records[step - 1].result);
+        for (const args of [
+          { cursor }, { cursor, xid, filter: "tools" }, { cursor, xid: appended, filter: "failures" },
+          { cursor, xid, filter: "failures", handle: handle + ":0.1" },
+          { cursor: cursor + "x", xid, filter: "failures" }, { cursor: "invalid" },
+          { cursor, xid, step }, { limit: 1, xid, step, full: true }, { limit: 0 }, { limit: 65 },
+        ]) assert.equal((await call(args)).isError, true, JSON.stringify(args));
+      });
+
+      // Escaped multibyte identifiers can hit the byte ceiling before the row limit.
+      const wide = await append(Array.from({ length: 12 }, (_, i) => ({
+        _type: "tool_call", tool_name: '雪"\\'.repeat(i === 6 ? 3000 : 130),
+        tool_use_id: `wide-${i}`, input: {}, status: "failed",
+      })));
+      await scan({ xid: wide, filter: "tools", limit: 64 }, Array.from({ length: 12 }, (_, i) => i + 1));
+      let cursor;
+      let elided;
+      do {
+        const { page } = await read({ xid: wide, filter: "tools", cursor });
+        elided = page.records.find((row) => row.step === 7);
+        cursor = page.next_cursor;
+      } while (!elided && cursor);
+      assert.deepEqual(elided.omitted_fields, ["tool_name"]);
+      assert.equal(elided.tool_use_id, "wide-6");
+      assert.equal(parsedResult(await call({ xid: wide, step: 7, full: true })).record.tool_name, '雪"\\'.repeat(3000));
+
+      // A valid but replaced header must not silently continue a different scan.
+      await writer.close();
+      const lines = (await fs.readFile(writer.filePath, "utf8")).split("\n");
+      const header = JSON.parse(lines[0]);
+      header.producer.instance_id = "replacement";
+      lines[0] = JSON.stringify(header);
+      await fs.writeFile(writer.filePath, lines.join("\n"));
+      assert.equal((await read({ limit: 1 })).page.total, ids.length + 2);
+      const stale = await call({ cursor: originalCursor });
+      assert.equal(stale.isError, true);
+      assert.match(parsedResult(stale).error, /stale scrutiny cursor/);
     });
 
     const skills = parsedResult(await client.callTool({ name: "skills", arguments: {} }));

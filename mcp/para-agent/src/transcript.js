@@ -22,6 +22,7 @@ import {
 import { canonicalSemanticJson } from "./client-integration/semantic-json.js";
 import { AMBIGUOUS_COMMIT_QUARANTINE_REASON } from "./quarantine-contract.js";
 import { summarizeExchanges } from "./transcript-views.ts";
+import { transcriptListing } from "./transcript-listing.ts";
 import { isWellFormedUnicode } from "./identity.js";
 
 const HEADER_SCHEMA_V2_ID = "urn:science-facility:para-agent:schema:transcript-header:2";
@@ -704,6 +705,10 @@ export class TranscriptStore {
   async readHeader() {
     const state = await this._readState();
     return state.header ? structuredClone(state.header) : null;
+  }
+
+  async listPage(options, signal) {
+    return transcriptListing(await this._readState(), this.sessionId, options, signal);
   }
 
   /**

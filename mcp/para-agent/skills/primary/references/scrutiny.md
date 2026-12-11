@@ -7,11 +7,12 @@ There are two evidence stores. Do not merge them conceptually.
 
 ## Mediated transcript: `scrutinize`
 
-List exchange summaries:
+List the first page of exchange summaries:
 
 ```json
 {
-  "handle": "review-seat"
+  "handle": "review-seat",
+  "limit": 16
 }
 ```
 
@@ -29,9 +30,20 @@ To see what failed, call `scrutinize` with `receipt.handle` and
 Each failed call or result identifies its tool, status, payload byte count and
 original `step`. Check the exchange `status`, `outcome_code`, `trace.complete` and
 `trace.omission_codes` even when no failed tools are listed. Use `tools` to see
-cancelled and unfinished calls too. Omit the filter for a summary of all steps.
+cancelled and unfinished calls too. Omit the filter to page through all steps.
 All lists contain metadata only. `thinking` covers only material the native
 client exposed.
+
+For session and record listings, `count` is the number returned out of `total`.
+`omitted_before` and `omitted_after` count matching rows outside this page.
+To continue, repeat the same request with `cursor` set to the exact
+`next_cursor` value. Stop at null. Start over without a cursor to see exchanges
+appended during a scan. A stale cursor requires a fresh scan.
+
+The default is 16 rows. You can request 1–64 with `limit`. A page may be shorter
+to fit the 8192-byte serialized MCP result budget. Check `omitted_fields` on a
+row for oversized labels or tool IDs. Its original step or exchange ID still
+works for drill-down. Remove `cursor`, `limit` and `filter` when reading a step.
 
 Use the matching row's `step`, which retains its original exchange position.
 For example, read step 6 with the default 512-byte budget.

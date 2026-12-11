@@ -12,5 +12,13 @@ def main [] {
         step => { $request.rows | transcript step $request.step | each {|row| $row.step } }
         _ => { error make {msg: "Unknown transcript view"} }
     }
-    $result | to json --raw
+    # Resolve names and original steps over the entire exchange before paging
+    # the matches. Only the requested metadata window crosses back to Node.
+    let total = $result | length
+    let rows = if $request.page? == null {
+        $result
+    } else {
+        $result | skip $request.page.from | first $request.page.limit
+    }
+    {total: $total, rows: $rows} | to json --raw
 }
