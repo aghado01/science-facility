@@ -9,6 +9,8 @@ const suiteDir = path.dirname(fileURLToPath(import.meta.url));
 test("authoritative manifest lists every top-level test suite exactly once with the correct runner", async () => {
   const manifest = JSON.parse(await fs.readFile(path.join(suiteDir, "test-manifest.json"), "utf8"));
   assert.equal(manifest.schema_version, 1);
+  for (const entry of manifest.bounded) assert.ok(!entry.path.startsWith("live-"), entry.path);
+  for (const entry of manifest.live) assert.ok(entry.path.startsWith("live-"), entry.path);
   const entries = [...manifest.bounded, ...manifest.live];
   const ids = entries.map((entry) => entry.id);
   const paths = entries.map((entry) => entry.path);

@@ -19,8 +19,11 @@ export default async function* paraAgentReporter(source) {
 
     if (event.type === "test:pass" || event.type === "test:fail") {
       counts.completed += 1;
-      if (event.type === "test:fail") {
-        counts.failed += 1;
+      if (event.data?.skip || event.data?.todo) {
+        counts.skipped += 1;
+      } else if (event.type === "test:fail") {
+        if (event.data?.details?.error?.failureType === "cancelledByParent") counts.cancelled += 1;
+        else counts.failed += 1;
         yield `PARA_TEST_FAILURE ${JSON.stringify({
           name: event.data?.name ?? "unknown",
           file: event.data?.file,
@@ -28,13 +31,8 @@ export default async function* paraAgentReporter(source) {
           column: event.data?.column,
           error: event.data?.details?.error?.message ?? event.data?.details?.error?.failureType,
         })}\n`;
-      } else if (event.data?.skip !== undefined) {
-        counts.skipped += 1;
       } else {
         counts.passed += 1;
-      }
-      if (event.data?.details?.error?.failureType === "cancelledByParent") {
-        counts.cancelled += 1;
       }
     }
   }

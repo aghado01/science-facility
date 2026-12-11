@@ -242,7 +242,11 @@ The bounded suite in [tests](tests) covers versioned native event captures, exac
 
 The opt-in Windows AGY pilot runs an authenticated echo turn through the registered MCP tools. AGY 1.5.24 emitted a conversation ID, partial text deltas, and a successful terminal `result.response`. The adapter preserves the terminal text including its trailing newline. Run the pilot from this directory with `pwsh -NoProfile -File ./tests/run.ps1 -Live -Suite live-agy`.
 
-The live Windows suite checks pinned Nu/psmux behavior and includes a real Claude mediation pilot proving stdin, terminal reply, live application/model provenance, and raw digest. The exact-current isolated gate passed 2/2 on 2026-08-14 against Nu 0.114.1, psmux 3.3.7, and Claude 2.1.226. That is evidence for this one versioned pilot, not a claim that the full optional live matrix or every external client currently passes.
+Run the Windows substrate check with `pwsh -NoProfile -File ./tests/run.ps1 -Live -Suite live-windows`.
+It checks the pinned Nu version and starts an isolated psmux session.
+The authenticated Claude pilot runs separately with `-Live -Suite live-claude` and checks
+the public reply, application and model provenance, and raw trace digest. Both client
+pilots require a signed-in CLI and can consume account quota.
 
 ## Limitations
 

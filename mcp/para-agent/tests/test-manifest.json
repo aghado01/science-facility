@@ -22,6 +22,11 @@
       "path": "typecheck.test.js"
     },
     {
+      "id": "node-runtime",
+      "runner": "powershell",
+      "path": "node-runtime.tests.ps1"
+    },
+    {
       "id": "node-modules",
       "runner": "node-test",
       "path": "node-modules.test.js"
@@ -128,6 +133,11 @@
     }
   ],
   "live": [
+    {
+      "id": "live-claude",
+      "runner": "node-test",
+      "path": "live-claude.test.js"
+    },
     {
       "id": "live-agy",
       "runner": "node-test",
