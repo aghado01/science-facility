@@ -5,34 +5,28 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { TranscriptStore } from "../../src/transcript.js";
-import { fileURLToPath } from "node:url";
 import { createLocalHostBinding } from "../../src/client-integration/default-config.ts";
-import { importDependency } from "../../src/node-modules.ts";
+import { connectLive } from "./live-server.js";
 
-const { Client } = await importDependency("@modelcontextprotocol/sdk/client/index.js");
-const { StdioClientTransport } = await importDependency("@modelcontextprotocol/sdk/client/stdio.js");
-
-export async function liveExchange(t, application, token) {
+export async function liveExchange(t, application, token, { prepareWorkspace } = {}) {
   const executable = execFileSync("where.exe", [application + ".exe"], { encoding: "utf8" }).trim().split(/\r?\n/)[0];
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), `para-live-${application}-`)));
   const bindings = path.join(root, "bindings");
   const cwd = path.join(root, "work");
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   await Promise.all([fs.mkdir(cwd), fs.mkdir(bindings)]);
+  await prepareWorkspace?.(cwd);
   const binding = createLocalHostBinding({
     integrationId: application, integrationRevision: `${application}-int-v1`, executablePath: executable, workspaceRoot: cwd,
   });
   binding.environment.entries = ["SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"]
     .map((name) => ({ name, kind: "inherit" }));
   await fs.writeFile(path.join(bindings, application + ".json"), JSON.stringify(binding));
-  const client = new Client({ name: `live-${application}`, version: "1.0.0" });
+  const client = await connectLive(`live-${application}`, cwd, {
+    PARA_WORKSPACE_ROOT: root,
+    PARA_CLIENT_HOST_BINDINGS_DIR: bindings,
+  });
   try {
-    await client.connect(new StdioClientTransport({
-      command: process.execPath,
-      args: [fileURLToPath(new URL("../../src/index.js", import.meta.url))],
-      cwd,
-      env: { ...process.env, PARA_WORKSPACE_ROOT: root, PARA_CLIENT_HOST_BINDINGS_DIR: bindings },
-    }));
     const handle = `live-${application}`;
     const prompt = `Reply with exactly ${token} and do not use tools.`;
     const delegated = await client.callTool({
@@ -79,7 +73,7 @@ export async function liveExchange(t, application, token) {
     assert.equal(finals.length, 1);
     const [{ step, bytes }] = finals;
     assert.equal(bytes, receipt.reply.bytes);
-    // Both ASCII echo tokens exceed this budget, even without a terminal newline.
+    // The ASCII echo tokens exceed this budget, even without a terminal newline.
     const maxBytes = 8;
     const preview = await inspect({ step, maxBytes });
     assert.equal("record" in preview, false);

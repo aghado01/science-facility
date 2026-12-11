@@ -144,6 +144,11 @@
       "path": "live-claude.test.js"
     },
     {
+      "id": "live-codex",
+      "runner": "node-test",
+      "path": "live-codex.test.js"
+    },
+    {
       "id": "live-agy",
       "runner": "node-test",
       "path": "live-agy.test.js"

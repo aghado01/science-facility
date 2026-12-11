@@ -1,87 +1,62 @@
-import test from "node:test";
 import assert from "node:assert/strict";
-import pin from "../brewery/nu/pin.json" with { type: "json" };
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import muxPin from "../brewery/mux/pin.json" with { type: "json" };
+import nuPin from "../brewery/nu/pin.json" with { type: "json" };
+import { connectLive } from "./support/live-server.js";
 
-import { Mux, MuxError, resolveNuBin } from "../src/mux.js";
-import { waitPattern } from "../src/framing.js";
-
-const execFileAsync = promisify(execFile);
-
-function liveMuxIdentity() {
-  const suffix = `${process.pid.toString(36)}${Date.now().toString(36).slice(-6)}`;
-  return {
-    namespace: `pl-${suffix}`,
-    session: `s-${suffix}`,
-  };
-}
-
-test("live Windows substrate matches the pinned Nu and psmux contract", async (t) => {
-  if (process.platform !== "win32") {
-    t.skip("the pinned psmux smoke is Windows-only");
-    return;
-  }
-
-  const nuBin = resolveNuBin();
-  const { stdout: nuVersion } = await execFileAsync(nuBin, ["--version"], { windowsHide: true });
-  assert.equal(nuVersion.trim(), pin.version);
-
-  const { namespace, session } = liveMuxIdentity();
-  assert.ok(namespace.length <= 20, "the isolated psmux namespace stays short");
-  const mux = new Mux({
-    namespace,
-    defaultTimeoutMs: 10_000,
-    env: { PSMUX_NO_WARM: "1" },
+test("the public launcher runs a Nu command in an isolated Windows mux pane", { skip: process.platform !== "win32" }, async (t) => {
+  const cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "para-live-pane-")));
+  t.after(() => fs.rm(cwd, { recursive: true, force: true }));
+  const namespace = `pl-${process.pid.toString(36)}${Date.now().toString(36).slice(-6)}`;
+  const client = await connectLive("live-windows", cwd, {
+    PARA_MUX_NAMESPACE: namespace,
+    PARA_SESSION_PREFIX: "agent-",
+    PSMUX_NO_WARM: "1",
   });
-  assert.match(await mux.version(), /3\.3\.7/);
-  assert.equal(await mux.hasSession(session), false);
-
+  async function call(name, args = {}, timeout = 20_000) {
+    const response = await client.callTool({ name, arguments: args }, undefined, { timeout });
+    assert.notEqual(response.isError, true, `${name}: ${response.content[0].text}`);
+    return [JSON.parse(response.content[0].text), response.content[1]?.text];
+  }
+  const session = "agent-live-smoke";
   try {
-    let handle;
-    try {
-      handle = await mux.newSession({
-        session,
-        command: [
-          "pwsh",
-          "-NoProfile",
-          "-NoExit",
-          "-Command",
-          "Write-Output 'PARA_LIVE_READY'",
-        ],
-        width: 100,
-        height: 24,
-      });
-    } catch (error) {
-      if (error instanceof MuxError) {
-        error.message +=
-          "\nThis live gate must be allowed to start a detached Windows ConPTY server; " +
-          "rerun it outside an agent process sandbox before attributing the failure to psmux.";
-      }
-      throw error;
-    }
-    assert.equal(await mux.hasSession(session), true);
-    const ready = await waitPattern(mux, handle, {
-      pattern: "PARA_LIVE_READY",
-      intervalMs: 50,
-      timeoutMs: 10_000,
-      scrollback: 100,
+    const [listing] = await call("list");
+    assert.equal(listing.namespace, namespace);
+    assert.equal(listing.sessions.length, 0);
+    const mux = process.env.PARA_MUX_BIN ?? fileURLToPath(new URL("../deps/bin/mux/tmux.exe", import.meta.url));
+    assert.equal(await fs.realpath(listing.binary), await fs.realpath(mux));
+    const banner = execFileSync(listing.binary, ["-V"], { encoding: "utf8", windowsHide: true });
+    assert.ok(banner.includes(`psmux ${muxPin.version} (${muxPin.commit.slice(0, 7)} `));
+    const [{ handle }] = await call("spawn", { name: "live-smoke", cwd });
+    const [status] = await call("status", { handle });
+    assert.equal(status.session, session);
+    assert.equal(status.dead, false);
+    const [receipt, output] = await call("run", {
+      handle, timeoutMs: 15_000,
+      command: '{exe: $nu.current-exe, version: (version | get version), echo: (20 + 22)} | to json -r',
     });
-    assert.equal(ready.matched, true);
-
-    await mux.sendLine(handle, "Write-Output 'PARA_LIVE_ECHO'");
-    const echo = await waitPattern(mux, handle, {
-      pattern: "PARA_LIVE_ECHO",
-      intervalMs: 50,
-      timeoutMs: 10_000,
-      scrollback: 100,
-    });
-    assert.equal(echo.matched, true);
+    assert.equal(receipt.outcome, "completed");
+    assert.equal(receipt.code, 0);
+    const { exe, version, echo } = JSON.parse(output);
+    const nu = process.env.PARA_NU_BIN ?? fileURLToPath(new URL("../deps/bin/nu/nu.exe", import.meta.url));
+    assert.equal(await fs.realpath(exe), await fs.realpath(nu));
+    assert.equal(version, nuPin.version);
+    assert.equal(echo, 42);
+    console.log("PARA_LIVE_EVIDENCE", JSON.stringify({ mux: listing.binary, nu: exe, version, echo }));
   } finally {
-    // The namespace and session are unique to this test. Inspect before exact
-    // cleanup so a timed-out client cannot leak a server that started late.
-    if (await mux.hasSession(session)) {
-      await mux.killSession(session);
+    try {
+      const [listing] = await call("list");
+      if (listing.sessions.some((item) => item.session === session)) {
+        const [result] = await call("kill", { handle: session });
+        assert.equal(result.ok, true);
+      }
+    } finally {
+      await client.close();
     }
   }
 });

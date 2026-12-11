@@ -123,7 +123,7 @@ const DIALECTS = {
     script: ({ payload, outPath, donePath }) =>
       `let __para_s = (date now)\n` +
       `let __para_payload = ('${payload}' | decode base64 | decode utf-8)\n` +
-      `let __para_res = (do { nu -c $__para_payload } | complete)\n` +
+      `let __para_res = (do { ^$nu.current-exe -c $__para_payload } | complete)\n` +
       `$__para_res.stdout | save -f ${nuPath(outPath)}\n` +
       `if ($__para_res.stderr | str length) > 0 {\n` +
       `    $__para_res.stderr | save -a -f ${nuPath(outPath)}\n` +
