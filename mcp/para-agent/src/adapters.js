@@ -363,7 +363,7 @@ export class AdapterEngine {
     };
   }
 
-  _extractCorrelation(profile, event, context) {
+  _extractCorrelation(profile, event, nativeType, context) {
     const mappings = profile.correlation_mappings;
     const native = {};
     for (const [name, mappingName] of [
@@ -371,10 +371,14 @@ export class AdapterEngine {
       ["conversation_id", "conversation_id_path"],
       ["turn_id", "turn_id_path"],
     ]) {
-      const mappingPath = mappings[mappingName];
-      if (!mappingPath) continue;
-      const value = getByPath(event, mappingPath);
-      if (value !== undefined && value !== null) native[name] = nonEmpty(value, `native ${name}`);
+      const mapping = mappings[mappingName];
+      if (!mapping) continue;
+      if (typeof mapping === "string") {
+        const value = getByPath(event, mapping);
+        if (value != null) native[name] = nonEmpty(value, `native ${name}`);
+      } else if (Object.hasOwn(mapping, nativeType)) {
+        native[name] = nonEmpty(getByPath(event, mapping[nativeType]), `native ${name} on ${nativeType}`);
+      }
     }
     for (const [nativeName, expectedName] of [
       ["exchange_id", "exchangeId"],
@@ -454,7 +458,7 @@ export class AdapterEngine {
     const sourceRef = normalizeRawRef(context.rawRef);
     const nativeType = nonEmpty(getByPath(event, profile.native_events.discriminator_path), "native event type");
     const provenance = this.extractProvenance(applicationId, event);
-    const nativeCorrelation = this._extractCorrelation(profile, event, context);
+    const nativeCorrelation = this._extractCorrelation(profile, event, nativeType, context);
 
     const recordRule = matchingRule(profile.record_mappings, nativeType, event, "record mapping");
     let record = null;

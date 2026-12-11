@@ -1,32 +1,51 @@
 {
   "schema_version": 1,
-  "profile_id": "agy/unverified-v1",
-  "adapter": {
-    "id": "para-agent.agy",
-    "version": "1.0.0"
-  },
+  "profile_id": "agy/1.5.24",
+  "adapter": { "id": "para-agent.agy", "version": "1.0.0" },
   "application": {
     "id": "agy",
-    "display_name": "Google Antigravity CLI"
+    "display_name": "Google Antigravity CLI",
+    "verified_versions": ["1.5.24"]
   },
   "verification": {
-    "status": "unverified",
-    "reason": "The legacy mapping was not tied to a current version-labelled native stream capture."
+    "status": "verified",
+    "evidence": [{
+      "kind": "live_stream_probe",
+      "reference": "tests/fixtures/adapters/agy/1.5.24/stdout.reduced.jsonl",
+      "note": "Windows print-mode turn with raw UTF-8 stdin, stream-json output and strict tool permissions. The capture retains event order, native conversation identifiers, text deltas and the exact result."
+    }]
   },
   "capabilities": {
-    "prompt_delivery": false,
+    "prompt_delivery": true,
     "prompt_observation": false,
-    "terminal_events": false,
+    "terminal_events": true,
     "scoped_cancellation": false,
     "model_identity": false,
     "reasoning_events": false,
     "tool_calls": false,
     "tool_results": false
   },
-  "transport": { "kind": "unsupported" },
-  "native_events": {
-    "format": "unknown",
-    "discriminator_path": "type",
-    "unknown_event_policy": "preserve_raw"
-  }
+  "transport": { "kind": "raw_stdin", "encoding": "utf-8", "framing": "eof", "byte_preserving": true },
+  "native_events": { "format": "jsonl", "discriminator_path": "event", "unknown_event_policy": "preserve_raw" },
+  "correlation_mappings": {
+    "conversation_id_path": {
+      "init": "conversation_id",
+      "step_update": "step_update.conversation_id",
+      "result": "result.conversation_id"
+    }
+  },
+  "provenance_mappings": {},
+  "prompt_delivery": { "payload_format": "raw_utf8" },
+  "terminal_events": [{
+    "native_type": "result",
+    "outcome_path": "result.status",
+    "outcome_map": { "SUCCESS": "completed", "ERROR": "failed", "INVALID": "failed", "CANCELED": "interrupted", "INTERRUPTED": "interrupted" },
+    "reply_source": { "strategy": "latest_record", "record_kind": "response", "field": "text" }
+  }],
+  "record_mappings": [{
+    "kind": "response",
+    "native_type": "result",
+    "conditions": [{ "path": "result.status", "equals": "SUCCESS" }],
+    "fields": { "text": "result.response" }
+  }]
 }

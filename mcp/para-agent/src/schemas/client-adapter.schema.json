@@ -274,12 +274,24 @@
       "properties": { "kind": { "const": "unsupported" } },
       "additionalProperties": false
     },
+    "correlationPath": {
+      "oneOf": [
+        { "$ref": "#/$defs/path" },
+        {
+          "type": "object",
+          "description": "A required field path for each listed native event type.",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/nonEmptyString" },
+          "additionalProperties": { "$ref": "#/$defs/path" }
+        }
+      ]
+    },
     "correlationMappings": {
       "type": "object",
       "properties": {
-        "exchange_id_path": { "$ref": "#/$defs/path" },
-        "conversation_id_path": { "$ref": "#/$defs/path" },
-        "turn_id_path": { "$ref": "#/$defs/path" }
+        "exchange_id_path": { "$ref": "#/$defs/correlationPath" },
+        "conversation_id_path": { "$ref": "#/$defs/correlationPath" },
+        "turn_id_path": { "$ref": "#/$defs/correlationPath" }
       },
       "additionalProperties": false
     },

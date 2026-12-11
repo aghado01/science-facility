@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "id": "agy",
+  "revision": "agy-int-v1",
+  "application_id": "agy",
+  "adapter": { "id": "para-agent.agy", "version": "1.0.0", "profile_id": "agy/1.5.24" },
+  "executable": { "id": "agy-cli" },
+  "default_selection": { "surface": "delegate", "mode": "headless" },
+  "surfaces": {
+    "delegate": {
+      "modes": {
+        "headless": {
+          "backend": "process",
+          "fixed_args": [
+            "--output-format", "stream-json",
+            "--sandbox", "--disable-slash-commands",
+            "--settings={\"toolPermission\":\"strict\",\"agentMode\":\"\"}"
+          ],
+          "carrier": { "kind": "stdin_utf8" },
+          "stdio": { "prompt": "stdin", "semantic": "stdout", "diagnostic": "stderr" },
+          "readiness": {
+            "required": ["executable", "version", "environment_exact", "workspace", "prompt_carrier", "backend"],
+            "probes": [{
+              "id": "version", "dimension": "version", "kind": "command", "fixed_args": ["--version"],
+              "timeout_ms": 5000, "max_output_bytes": 4096,
+              "parser": { "kind": "utf8_text", "success_exit_codes": [0] },
+              "safe_facts": ["version"]
+            }]
+          }
+        }
+      }
+    }
+  },
+  "policy": {
+    "dimensions": {
+      "access": { "kind": "ordered", "values": ["read"] },
+      "web": { "kind": "boolean", "narrower": false },
+      "tools": { "kind": "set", "universe": [] },
+      "sandbox": { "kind": "ordered", "values": ["read-only"] }
+    },
+    "ceiling": { "access": "read", "web": false, "tools": [], "sandbox": "read-only" },
+    "defaults": { "access": "read", "web": false, "tools": [], "sandbox": "read-only" }
+  },
+  "environment": {
+    "variables": [
+      { "name": "PATH", "required": true, "secret": false },
+      { "name": "SYSTEMROOT", "required": false, "secret": false },
+      { "name": "USERPROFILE", "required": false, "secret": false },
+      { "name": "APPDATA", "required": false, "secret": false },
+      { "name": "LOCALAPPDATA", "required": false, "secret": false },
+      { "name": "TEMP", "required": false, "secret": false },
+      { "name": "TMP", "required": false, "secret": false },
+      { "name": "HOME", "required": false, "secret": false }
+    ],
+    "entries": [{ "name": "PATH", "kind": "inherit" }]
+  }
+}

@@ -34,14 +34,13 @@ test("ADAPTER-STARTUP-VALIDATES: committed profiles load atomically with explici
   assert.deepEqual(Object.keys(byApplication).sort(), ["agy", "claude", "codex"]);
   assert.equal(byApplication.claude.profile_id, "claude/2.1.226");
   assert.equal(byApplication.codex.profile_id, "codex/0.147.0");
-  assert.equal(byApplication.agy.verification.status, "unverified");
-  assert.throws(() => engine.getAdapter("agy"), (error) => assertAdapterError(error, "ADAPTER_UNVERIFIED"));
+  assert.equal(engine.getAdapter("agy").profile_id, "agy/1.5.24");
   assert.throws(() => engine.getAdapter("missing"), (error) => assertAdapterError(error, "ADAPTER_UNKNOWN"));
 });
 
 /**
  * Evidence entries do not all point at the same thing. Some name a file kept in the repo: the
- * claude and codex entries name reduced captures from real runs, held under tests/fixtures/ as
+ * agy, claude and codex entries name captures from real runs, held under tests/fixtures/ as
  * fixed input for the battery. Others name a command someone ran and read, which is not kept.
  * Only a named file can be checked here.
  *
@@ -59,7 +58,7 @@ const WHAT_THE_REFERENCE_NAMES = {
 test("ADAPTER-EVIDENCE-RESOLVES: evidence naming a file names one that is there", async () => {
   const engine = await new AdapterEngine().init();
   const packageRoot = path.resolve(TEST_ROOT, "..");
-  const filesChecked = [];
+  const applicationsWithFixtures = new Set();
 
   for (const profile of engine.listProfiles()) {
     const evidence = profile.verification?.evidence ?? [];
@@ -85,13 +84,13 @@ test("ADAPTER-EVIDENCE-RESOLVES: evidence naming a file names one that is there"
       );
       assert.ok(existsSync(resolved), `${where}: no file at — ${entry.reference}`);
 
-      filesChecked.push(`${profile.profile_id}:${entry.reference}`);
+      applicationsWithFixtures.add(profile.application.id);
     }
   }
 
-  // Without this, a loop that ran zero times would pass and report nothing. Two adapters
-  // commit a file reference today, so fail if fewer than two were actually checked.
-  assert.ok(filesChecked.length >= 2, `expected at least 2 file references to check, checked ${filesChecked.length}`);
+  for (const id of ["agy", "claude", "codex"]) {
+    assert.ok(applicationsWithFixtures.has(id), `expected a checked capture for ${id}`);
+  }
 });
 
 test("ADAPTER-VERSION-EXACT: version-labelled profiles reject drift", async () => {
@@ -351,4 +350,37 @@ test("CODEX-0.147.0-CONFORMANCE: terminal stream resolves without invented model
 
 test("ADAPTER-DEFAULT-DIRECTORY is the package-owned profile directory", () => {
   assert.equal(path.basename(DEFAULT_ADAPTERS_DIR), "adapters");
+});
+
+test("AGY 1.5.24 binds the terminal response to the conversation across event shapes", async () => {
+  const engine = await new AdapterEngine().init();
+  const rows = await jsonLines(path.join(FIXTURES, "agy", "1.5.24", "stdout.reduced.jsonl"));
+  const conversation = rows[0].event.conversation_id;
+  const prompt = "Reply with exactly PARA_AGY_OK and do not use tools.";
+  const context = { exchangeId: "xid-agy", conversationKey: "process:agy" };
+  assert.deepEqual(engine.renderPrompt("agy", { ...context, prompt }).bytes, Buffer.from(prompt));
+  function project(event, frame_index) {
+    return engine.projectEvent("agy", event, {
+      ...context, nativeConversationId: conversation, observedAt: "2026-12-10T00:00:00Z",
+      rawRef: { kind: "receiver_native", trace_ref: "traces/agy/xid-agy.trace", frame_index },
+    });
+  }
+  const projections = rows.map(({ event }, index) => project(event, index));
+  for (const projection of projections) {
+    assert.deepEqual(projection.native_correlation, { conversation_id: conversation });
+    assert.deepEqual(projection.provenance, {});
+    assert.equal(projection.delivery, null);
+  }
+  assert.ok(projections.slice(0, -1).every((p) => p.terminal === null && p.record === null));
+  const terminal = projections.at(-1);
+  assert.equal(terminal.record.text, "PARA_AGY_OK\n");
+  assert.equal(engine.resolveTerminal("agy", terminal, projections).reply, terminal.record.text);
+  const result = rows.at(-1).event.result;
+  assert.throws(() => project({ event: "result", result: { ...result, conversation_id: "another" } }, 5),
+    { code: "ADAPTER_CORRELATION_MISMATCH" });
+  assert.throws(() => project({ event: "result", result: { status: "SUCCESS", response: "orphan" } }, 5),
+    { code: "ADAPTER_VALUE_REQUIRED" });
+  const failed = project({ event: "result", result: { ...result, status: "ERROR" } }, 5);
+  assert.equal(failed.record, null);
+  assert.equal(engine.resolveTerminal("agy", failed).outcome, "failed");
 });

@@ -97,13 +97,19 @@ async function tempWorkspace(t) {
   return root;
 }
 
-test("GOLDEN-PLANS: Claude and Codex compile deterministically with synthetic readiness while AGY fails closed", async (t) => {
+test("GOLDEN-PLANS: packaged clients resolve with explicit host bindings", async (t) => {
   const workspaceRoot = await tempWorkspace(t);
   const adapterEngine = await new AdapterEngine().init();
 
   const { registry } = await loadClientRegistry({
     adapterProfiles: adapterEngine.listProfiles(),
     fallbackHostBindings: [
+      createLocalHostBinding({
+        integrationId: "agy",
+        integrationRevision: "agy-int-v1",
+        executablePath: "D:\\tools\\agy.exe",
+        workspaceRoot,
+      }),
       createLocalHostBinding({
         integrationId: "claude",
         integrationRevision: "claude-int-v1",
@@ -119,12 +125,9 @@ test("GOLDEN-PLANS: Claude and Codex compile deterministically with synthetic re
     ],
   });
 
-  // AGY remains fail-closed (P12): unverified adapter, absent from active registry.
-  assert.throws(() => adapterEngine.getAdapter("agy"), { code: "ADAPTER_UNVERIFIED" });
-  assert.throws(
-    () => registry.resolve({ application: "agy", sessionProfile: "default" }),
-    { code: "CLIENT_UNKNOWN" },
-  );
+  const agy = registry.resolve({ application: "agy", sessionProfile: "default" });
+  assert.equal(agy.integration.adapter.profile_id, adapterEngine.getAdapter("agy").profile_id);
+  assert.equal(agy.modeProfile.carrier.kind, "stdin_utf8");
 
   // Claude golden plan
   const claudeResolved = registry.resolve({
