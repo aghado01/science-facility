@@ -30,8 +30,13 @@ function Install-LocalNode {
         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $local.Sha256) {
             throw "Node archive checksum mismatch for $archiveName."
         }
-        & tar -xf $archive -C $stage
-        if ($LASTEXITCODE -ne 0) { throw "Could not extract $archiveName." }
+        if ($extension -eq 'zip') {
+            # The first tar on PATH can be GNU tar (Git Bash), which reads C: as a remote host.
+            [IO.Compression.ZipFile]::ExtractToDirectory($archive, $stage)
+        } else {
+            & tar -xf $archive -C $stage
+            if ($LASTEXITCODE -ne 0) { throw "Could not extract $archiveName." }
+        }
 
         $unpacked = Join-Path $stage $local.Name
         $candidate = Join-Path $unpacked $local.Executable
