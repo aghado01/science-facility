@@ -7,5 +7,5 @@ test("live AGY delegate and scrutinize preserve the same native reply", { skip: 
   const terminal = frames.find((frame) => frame.event === "result")?.result;
   assert.equal(terminal?.status, "SUCCESS");
   assert.ok(terminal.conversation_id);
-  assert.equal(final.record.text, terminal.response);
+  assert.ok(final.record.text === terminal.response, "full step differs from AGY's terminal response");
 });
