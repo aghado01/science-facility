@@ -24,7 +24,7 @@ export function recordMetadata(records: TranscriptRecord[]) {
     ({ _type, tool_name, tool_use_id, status, phase, observed_at, source }));
 }
 
-type Filter = "all" | "tools" | "thinking" | "failures" | "summary";
+type Filter = "tools" | "thinking" | "failures" | "summary";
 
 function project(view: Filter | "step" | "exchanges", rows: unknown[], signal?: AbortSignal, step?: number): Promise<unknown[]> {
   const input = JSON.stringify({ view, rows, step });
@@ -84,33 +84,38 @@ export async function summarizeExchanges(exchanges: Exchange[], signal?: AbortSi
   return result;
 }
 
-export async function projectRecords(records: TranscriptRecord[], filter: Filter, step?: number, signal?: AbortSignal) {
-  const view = step === undefined ? filter : "step";
-  const result = await project(view, recordMetadata(records), signal, step);
-  if (view === "summary") {
-    if (result.length !== records.length || result.some((row, i) =>
-      !row || typeof row !== "object" || !("step" in row) || row.step !== i)) {
-      throw new Error("Invalid record summary returned by Nu.");
-    }
-    return { records: result };
+// Measure listings and slice excerpts using the same payload representation.
+function payloadOf(record: TranscriptRecord) {
+  const field = record._type === "tool_result" ? "result" : record._type === "tool_call" ? "input" : "text";
+  const value = record[field];
+  const raw = typeof value === "string" && value.isWellFormed();
+  return { field, format: raw ? "text" : "json", text: raw ? value : JSON.stringify(value) };
+}
+
+export async function projectRecords(records: TranscriptRecord[], filter: Filter, signal?: AbortSignal) {
+  const result = await project(filter, recordMetadata(records), signal);
+  if (filter === "summary" && result.length !== records.length) {
+    throw new Error("Incomplete transcript summary returned by Nu.");
   }
   let previous = -1;
-  const steps = result.map((index) => {
-    if (typeof index !== "number" || !Number.isSafeInteger(index) || index <= previous || index >= records.length
-        || (step !== undefined && index !== step)) {
-      throw new Error("Invalid transcript step returned by Nu.");
+  return result.map((row) => {
+    if (!row || typeof row !== "object" || !("step" in row) || !("type" in row)
+        || typeof row.step !== "number" || !Number.isSafeInteger(row.step) || row.step <= previous
+        || row.step >= records.length || row.type !== records[row.step]!._type) {
+      throw new Error("Invalid transcript metadata returned by Nu.");
     }
-    previous = index;
-    return index;
+    previous = row.step;
+    return { ...row, bytes: Buffer.byteLength(payloadOf(records[row.step]!).text) };
   });
-  if ((view === "all" && steps.length !== records.length)
-      || (step !== undefined && step < records.length && !steps.length)) {
-    throw new Error("Incomplete transcript projection returned by Nu.");
+}
+
+export async function stepRecord(records: TranscriptRecord[], step: number, signal?: AbortSignal) {
+  const result = await project("step", recordMetadata(records), signal, step);
+  if (step >= records.length && !result.length) return null;
+  if (result.length !== 1 || result[0] !== step || !records[step]) {
+    throw new Error("Invalid transcript step returned by Nu.");
   }
-  return {
-    records: steps.map((index) => records[index]),
-    ...(view === "all" || view === "step" ? {} : { steps }),
-  };
+  return records[step];
 }
 
 export const DEFAULT_EXCERPT_BYTES = 512;
@@ -122,13 +127,10 @@ export async function stepExcerpt(exchange: Exchange, step: number, maxBytes = D
       || !Number.isSafeInteger(maxBytes) || maxBytes < 4 || maxBytes > MAX_EXCERPT_BYTES) {
     throw new Error("Invalid step, offset, or excerpt byte limit.");
   }
-  const projection = await projectRecords(exchange.records, "all", step, signal);
-  if (!projection.records.length) return null;
-  const record = exchange.records[step]!;
-  const field = record._type === "tool_result" ? "result" : record._type === "tool_call" ? "input" : "text";
-  const value = record[field];
-  const raw = typeof value === "string" && value.isWellFormed();
-  const body = Buffer.from(raw ? value : JSON.stringify(value));
+  const record = await stepRecord(exchange.records, step, signal);
+  if (!record) return null;
+  const { field, format, text } = payloadOf(record);
+  const body = Buffer.from(text);
   const continuation = (at: number) => at < body.length && (body[at]! & 0xc0) === 0x80;
   if (offset > body.length || continuation(offset)) {
     throw new Error("Excerpt offset must be a UTF-8 boundary within the step payload.");
@@ -136,7 +138,7 @@ export async function stepExcerpt(exchange: Exchange, step: number, maxBytes = D
   let end = Math.min(body.length, offset + maxBytes);
   while (continuation(end)) end--;
   return {
-    field, format: raw ? "text" : "json", text: body.toString("utf8", offset, end),
+    field, format, text: body.toString("utf8", offset, end),
     offset, bytes: end - offset, total_bytes: body.length,
     omitted_before: offset, omitted_after: body.length - end,
     next_offset: end < body.length ? end : null,

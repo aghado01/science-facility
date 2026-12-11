@@ -62,13 +62,14 @@ test("registered delegate delivers exact stdin and scrutinize reads the committe
   assert.equal(receipt.status, "completed");
   assert.equal(reply, metadata.expected_terminal_reply);
   assert.ok(receipt.exchange_id);
-  const exchange = await call("scrutinize", { handle, xid: receipt.exchange_id, filter: "all" });
+  const target = { handle, xid: receipt.exchange_id };
+  const exchange = await call("scrutinize", target);
   assert.equal(exchange.found, true);
   assert.equal(exchange.xid, receipt.exchange_id);
   assert.equal(exchange.status, "completed");
-  assert.equal(exchange.records[0].text, prompt);
+  assert.equal((await call("scrutinize", { ...target, step: 0, full: true })).record.text, prompt);
   const final = exchange.records.at(-1);
-  assert.equal(final._type, "response");
+  assert.equal(final.type, "response");
   assert.equal(final.phase, "final");
-  assert.equal(final.text, metadata.expected_terminal_reply);
+  assert.equal((await call("scrutinize", { ...target, step: final.step })).excerpt.text, metadata.expected_terminal_reply);
 });

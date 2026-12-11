@@ -15,54 +15,69 @@ List exchange summaries:
 }
 ```
 
-Use `receipt.handle` and `receipt.exchange_id` as `handle` and `xid`. List record
-steps without fetching tool bodies:
+To see what failed, call `scrutinize` with `receipt.handle` and
+`receipt.exchange_id` as `handle` and `xid`.
 
 ```json
 {
   "handle": "review-seat",
   "xid": "xid-001",
-  "filter": "summary"
+  "filter": "failures"
 }
 ```
 
-Read a bounded excerpt at an original zero-based record step:
+Each failed call or result identifies its tool, status, payload byte count and
+original `step`. Check the exchange `status`, `outcome_code`, `trace.complete` and
+`trace.omission_codes` even when no failed tools are listed. Use `tools` to see
+cancelled and unfinished calls too. Omit the filter for a summary of all steps.
+All lists contain metadata only. `thinking` covers only material the native
+client exposed.
+
+Use the matching row's `step`, which retains its original exchange position.
+For example, read step 6 with the default 512-byte budget.
 
 ```json
 {
   "handle": "review-seat",
   "xid": "xid-001",
-  "step": 3,
-  "maxBytes": 512
+  "step": 6
 }
 ```
 
-Call these objects with `scrutinize`. Resume with the same arguments and
-`offset` set to `excerpt.next_offset` until null. The limit counts payload bytes
-before JSON escaping. Check `omitted_before`, `omitted_after` and trace coverage.
-An unknown session returns an empty result without creating files. A step defaults
-to 512 bytes. For an unbounded read of one record, set `full` to true with `step`
-and omit `offset` and `maxBytes`. The `tools`, `thinking` and `failures` filters
-return full records with parallel `steps`. `thinking` covers only material exposed
-by the native client.
+Set `maxBytes` (4–65536) for a different window. Check `omitted_before` and
+`omitted_after`. Resume with `offset` set to `excerpt.next_offset` until null.
+The limit counts UTF-8 payload bytes before JSON escaping. A window can be
+shorter than requested to avoid splitting a character.
+
+Only when you need the complete record, request an **unbounded** read of that
+step. Omit `filter`, `offset` and `maxBytes`.
+
+```json
+{
+  "handle": "review-seat",
+  "xid": "xid-001",
+  "step": 6,
+  "full": true
+}
+```
 
 ### Compose a query in the Nushell console
 
-Import the installed module by its literal path. The console uses Node 24+ on
-PATH or the executable in `$env.NODE`. Set `$workspace` to the server's workspace
+Import the installed module by its literal path. See the
+[runtime settings](../../../README.md#install) for Node selection.
+Set `$workspace` to the server's workspace
 root, and bind `$handle` and `$xid` from the receipt. Keep the metadata in a
 console variable. Return only the final pipeline in each evaluation.
 
 ```nu
 use ./mcp/para-agent/src/transcript.nu *
 let failed = (transcript open $handle $xid --workspace $workspace
-    | transcript failures | where status == failed)
+    | transcript failures)
 $failed | group-by tool_name --to-table
     | each {|g| {tool: $g.tool_name, count: ($g.items | length)} } | sort-by tool
 ```
 
-These are counts of failed records. The unqualified failures filter includes
-pending, running and cancelled records too. Tool names on results come from
+These are counts of failed records. Tool names on results come from
 unique call IDs. Check for null names before attributing failures.
 
 ```nu

@@ -301,9 +301,10 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       };
       const xid = acceptance.exchange_id;
       assert.deepEqual((await inspect({})).exchanges.map((row) => row.exchange_id), [xid, unrelated.exchange_id]);
-      const all = await inspect({ xid, filter: "all" });
-      assert.equal(all.records[0].text, acceptance.prompt.text);
-      assert.deepEqual((await inspect({ xid, step: 0, full: true })).record, all.records[0]);
+      const all = await inspect({ xid });
+      assert.equal(all.outcome_code, "CLIENT_FAILED");
+      assert.deepEqual(all.trace, { complete: false, omission_codes: ["TRACE_UNAVAILABLE"] });
+      assert.equal((await inspect({ xid, step: 0, full: true })).record.text, acceptance.prompt.text);
       const prompt = (await inspect({ xid, step: 0 })).excerpt;
       assert.equal(prompt.text, acceptance.prompt.text);
       assert.equal(prompt.trace_complete, false);
@@ -312,12 +313,14 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       assert.equal((await inspect({ xid, step: 0, maxBytes: 6 })).excerpt.text, "Status");
       assert.equal((await inspect({ xid, step: all.count })).excerpt, null);
       assert.equal((await inspect({ xid, step: all.count, full: true })).record, null);
-      assert.equal((await inspect({ xid })).records[0].type, "prompt");
+      assert.equal(all.records[0].type, "prompt");
       for (const filter of ["thinking", "tools", "failures"]) {
-        assert.deepEqual((await inspect({ xid, filter })).records, []);
+        const empty = await inspect({ xid, filter });
+        assert.deepEqual(empty.records, []);
+        assert.deepEqual(empty.trace, all.trace);
       }
       const missing = xid + "-suffix";
-      assert.deepEqual(await inspect({ xid: missing }), { xid: missing, found: false, record: null, records: [] });
+      assert.deepEqual(await inspect({ xid: missing }), { xid: missing, found: false });
     } finally {
       TranscriptStore.prototype._scanState = scan;
     }
@@ -374,41 +377,58 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       assert.doesNotMatch(delegated.content[0].text, /BEGIN-FIND|PRIVATE-BULK|END-FIND|private input|fixture thought/);
       assert.ok(Buffer.byteLength(delegated.content[0].text) < 4096);
       const xid = receipt.exchange_id;
-      const inspect = (args) => client.callTool({ name: "scrutinize", arguments: { handle, xid, ...args } });
-      const failures = await inspect({ filter: "failures" });
-      assert.notEqual(failures.isError, true, failures.content[0].text);
-      assert.deepEqual(parsedResult(failures).records.map((row) => [row.tool_use_id, row.status]), [
-        ["find.1", "failed"], ["read.1", "failed"], ["find.2", "failed"], ["later", "running"], ["later", "cancelled"],
+      const inspect = (args) => client.callTool({ name: "scrutinize", arguments: { handle: receipt.handle, xid, ...args } });
+      const sizes = { delegate: Buffer.byteLength(JSON.stringify(delegated)) };
+      async function measure(stage, args) {
+        const result = await inspect(args);
+        assert.notEqual(result.isError, true, stage);
+        assert.equal(result.content.length, 1);
+        sizes[stage] = Buffer.byteLength(JSON.stringify(result));
+        return parsedResult(result);
+      }
+      const failures = await measure("failures", { filter: "failures" });
+      const tools = await measure("tools", { filter: "tools" });
+      const thinking = await measure("thinking", { filter: "thinking" });
+      const summary = await measure("summary", {});
+      for (const view of [failures, tools, thinking, summary]) {
+        assert.equal(view.count, view.records.length);
+        assert.deepEqual(view.trace, { complete: true, omission_codes: [] });
+        assert.ok(sizes[view.filter] < 4096);
+        assert.doesNotMatch(JSON.stringify(view), /BEGIN-FIND|PRIVATE-BULK|END-FIND|private input|private success|fixture thought|missing|no match|Inspect the failures/);
+        for (const row of view.records) {
+          assert.equal(Number.isSafeInteger(row.bytes), true);
+          assert.deepEqual(row, summary.records[row.step]);
+          for (const key of ["input", "result", "text", "source"]) assert.equal(key in row, false);
+        }
+      }
+      assert.deepEqual(failures.records.map((row) => [row.step, row.type, row.tool_name, row.tool_use_id, row.status]), [
+        [6, "tool_result", "find", "find.1", "failed"],
+        [7, "tool_result", "read", "read.1", "failed"],
+        [9, "tool_result", "find", "find.2", "failed"],
       ]);
-      assert.deepEqual(parsedResult(failures).steps, [6, 7, 9, 10, 11]);
-      assert.equal(parsedResult(failures).records[0].result, largeResult);
-      const tools = parsedResult(await inspect({ filter: "tools" }));
-      assert.deepEqual(tools.steps, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-      const thinking = parsedResult(await inspect({ filter: "thinking" }));
-      assert.deepEqual(thinking.steps, [1]);
-      assert.equal(thinking.records[0].text, "fixture thought");
-      const summary = parsedResult(await inspect({}));
+      assert.equal(failures.records[0].bytes, Buffer.byteLength(largeResult));
+      assert.deepEqual(tools.records.map((row) => row.step), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+      assert.deepEqual(tools.records.slice(-2).map((row) => row.status), ["running", "cancelled"]);
+      assert.deepEqual(thinking.records, [{ step: 1, type: "thinking", bytes: Buffer.byteLength("fixture thought") }]);
       assert.deepEqual(summary.records.map((record) => record.step), Array.from({ length: 13 }, (_, i) => i));
-      assert.equal(summary.records[4].name, "find");
-      assert.equal(summary.records[12].name, "final");
-      assert.deepEqual(parsedResult(await inspect({ step: 7, full: true })).record, parsedResult(failures).records[1]);
+      assert.equal(summary.records[4].tool_name, "find");
+      assert.equal(summary.records[12].phase, "final");
       const listing = parsedResult(await client.callTool({ name: "scrutinize", arguments: { handle } }));
       assert.equal(listing.exchanges[0].tool_calls, 5);
       assert.equal(listing.exchanges[0].thinking, 1);
       assert.equal(listing.exchanges[0].exchange_id, xid);
       await t.test("ordinary step reads page by UTF-8 byte offset and only full returns the whole record", async () => {
-        const step = parsedResult(failures).steps[0];
-        const first = await inspect({ step });
-        assert.notEqual(first.isError, true);
-        assert.equal(first.content.length, 1);
-        assert.doesNotMatch(first.content[0].text, /END-FIND/);
-        const { excerpt } = parsedResult(first);
+        const step = failures.records[0].step;
+        const first = await measure("step", { step });
+        assert.ok(sizes.step < 1536);
+        assert.doesNotMatch(JSON.stringify(first), /END-FIND/);
+        const { excerpt } = first;
         const expected = Buffer.from(largeResult);
         assert.equal(excerpt.bytes, 512);
         assert.equal(excerpt.total_bytes, expected.length);
         assert.equal(excerpt.omitted_after, expected.length - 512);
         assert.equal(excerpt.next_offset, 512);
-        const resumed = parsedResult(await inspect({ step, offset: excerpt.next_offset })).excerpt;
+        const resumed = (await measure("resume", { step, offset: excerpt.next_offset })).excerpt;
         assert.equal(resumed.offset, 512);
         assert.equal(resumed.omitted_before, 512);
         assert.equal(resumed.bytes, 512);
@@ -423,11 +443,44 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
           offset = page.next_offset;
         }
         assert.deepEqual(Buffer.from(chunks.join("")), expected);
-        const full = parsedResult(await inspect({ step, full: true }));
+        const full = await measure("full", { step, full: true });
         assert.equal(full.step, step);
         assert.equal(full.record.tool_use_id, "find.1");
         assert.deepEqual(Buffer.from(full.record.result), expected);
       });
+      const expected = {
+        field: "result", format: "text", text: "BEGIN-FIND: 雪", offset: 0, bytes: 15,
+        total_bytes: Buffer.byteLength(largeResult), omitted_before: 0, omitted_after: Buffer.byteLength(largeResult) - 15,
+        next_offset: 15, trace_complete: true, trace_omissions: 0,
+      };
+      await t.test("bounded MCP reads continue from a failure reference without splitting UTF-8", async () => {
+        const step = failures.records[0].step;
+        const page = await measure("excerpt", { step, maxBytes: 17 });
+        assert.deepEqual(page, { xid, found: true, step, excerpt: expected });
+        assert.ok(sizes.excerpt < 1024);
+        const next = (await measure("continuation", { step, maxBytes: 5, offset: page.excerpt.next_offset })).excerpt;
+        assert.equal(next.text, "🌱 ");
+        assert.equal(next.omitted_before, 15);
+        assert.equal(next.next_offset, 20);
+        const end = parsedResult(await inspect({ step, maxBytes: 16, offset: expected.total_bytes - 8 })).excerpt;
+        assert.equal(end.text, "END-FIND");
+        assert.equal(end.next_offset, null);
+        assert.equal(end.omitted_after, 0);
+        const structured = parsedResult(await inspect({ step: 7, maxBytes: 64 })).excerpt;
+        assert.equal(structured.format, "json");
+        assert.deepEqual(JSON.parse(structured.text), { reason: "missing" });
+        for (const args of [
+          { filter: "all" }, { filter: "tools", step }, { filter: "tools", xid: undefined },
+          { offset: 15 }, { maxBytes: 32 }, { step, maxBytes: 3 }, { step, maxBytes: 65537 },
+          { full: true }, { step, full: true, maxBytes: 17 }, { step, full: true, offset: 0 }, { step, xid: undefined },
+          { step, maxBytes: 12, offset: 16 }, { step, maxBytes: 12, offset: expected.total_bytes + 1 },
+        ]) {
+          const invalid = await inspect(args);
+          assert.equal(invalid.isError, true);
+          assert.doesNotMatch(invalid.content[0].text, /PRIVATE-BULK/);
+        }
+      });
+      t.diagnostic("Serialized MCP bytes " + JSON.stringify(sizes));
       await t.test("a console pipeline returns only counts, matching references, then a bounded excerpt", async (t) => {
         const root = path.join(import.meta.dirname, "..");
         const query = (pipeline, params = {}) => execFileSync(resolveNuBin(), [
@@ -436,7 +489,7 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
           cwd: root, encoding: "utf8", windowsHide: true, timeout: 15000,
           env: { ...process.env, NODE: process.execPath, HANDLE: receipt.handle, XID: receipt.exchange_id, ...params },
         }).trimEnd();
-        const failed = "transcript open $env.HANDLE $env.XID | transcript failures | where status == failed";
+        const failed = "transcript open $env.HANDLE $env.XID | transcript failures";
         const metadata = query("transcript open $env.HANDLE $env.XID | reverse | transcript step 6");
         assert.doesNotMatch(metadata, /BEGIN-FIND|PRIVATE-BULK|END-FIND/);
         assert.equal(JSON.parse(metadata)[0].tool_use_id, "find.1");
@@ -452,47 +505,17 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
         const excerpt = query("transcript excerpt $env.HANDLE $env.XID ($env.MATCH_STEP | into int) --bytes 17", {
           MATCH_STEP: String(step),
         });
-        const expected = {
-          field: "result", format: "text", text: "BEGIN-FIND: 雪", offset: 0, bytes: 15,
-          total_bytes: Buffer.byteLength(largeResult), omitted_before: 0, omitted_after: Buffer.byteLength(largeResult) - 15,
-          next_offset: 15, trace_complete: true, trace_omissions: 0,
-        };
         assert.deepEqual(JSON.parse(excerpt), expected);
-        const page = await inspect({ step, maxBytes: 17 });
-        assert.equal(page.content.length, 1);
-        assert.deepEqual(parsedResult(page), { xid, found: true, step, excerpt: expected });
-        assert.ok(Buffer.byteLength(page.content[0].text) < 1024);
-        const next = parsedResult(await inspect({ step, maxBytes: 5, offset: expected.next_offset })).excerpt;
-        assert.equal(next.text, "🌱 ");
-        assert.equal(next.omitted_before, 15);
-        assert.equal(next.next_offset, 20);
-        const end = parsedResult(await inspect({ step, maxBytes: 16, offset: expected.total_bytes - 8 })).excerpt;
-        assert.equal(end.text, "END-FIND");
-        assert.equal(end.next_offset, null);
-        assert.equal(end.omitted_after, 0);
-        const structured = parsedResult(await inspect({ step: 7, maxBytes: 64 })).excerpt;
-        assert.equal(structured.format, "json");
-        assert.deepEqual(JSON.parse(structured.text), { reason: "missing" });
-        for (const args of [
-          { offset: 15 }, { maxBytes: 32 }, { step, maxBytes: 3 }, { step, maxBytes: 65537 },
-          { full: true }, { step, full: true, maxBytes: 17 }, { step, full: true, offset: 0 }, { step, xid: undefined },
-          { step, maxBytes: 12, offset: 16 }, { step, maxBytes: 12, offset: expected.total_bytes + 1 },
-        ]) {
-          const invalid = await inspect(args);
-          assert.equal(invalid.isError, true);
-          assert.doesNotMatch(invalid.content[0].text, /PRIVATE-BULK/);
-        }
         t.diagnostic("UTF-8 bytes " + JSON.stringify({
           result: expected.total_bytes, delegate: Buffer.byteLength(delegated.content[0].text),
           receipt: Buffer.byteLength(JSON.stringify(receipt)), counts: Buffer.byteLength(counts),
           steps: Buffer.byteLength(steps), excerpt: Buffer.byteLength(excerpt),
-          mcpExcerpt: Buffer.byteLength(page.content[0].text),
         }));
       });
       const previous = process.env.PARA_NU_BIN;
       try {
         process.env.PARA_NU_BIN = path.join(workspaceRoot, "missing-nu");
-        for (const args of [{ filter: "failures" }, { filter: "all" }, { step: 0 }, {}, { xid: undefined }]) {
+        for (const args of [{ filter: "failures" }, { filter: "tools" }, { step: 0, full: true }, { step: 0 }, {}, { xid: undefined }]) {
           const unavailable = await inspect(args);
           assert.equal(unavailable.isError, true);
           assert.match(parsedResult(unavailable).error, /Transcript view .* failed/);

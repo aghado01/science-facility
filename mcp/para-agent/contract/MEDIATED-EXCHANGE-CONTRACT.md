@@ -323,22 +323,29 @@ not contain that stage. Model comprehension or compliance is never inferable.
 The host resolves the handle and exact `xid`, validates the mediation ledger and
 WAL once per request, and selects a read-only snapshot. It sends metadata as JSON
 on stdin to the packaged Nu entry point. The plain module `src/transcript.nu`
-defines session summaries, record summaries, all steps, tools, thinking, failures,
-and individual step selection. No client history or external console is required.
-MCP accepts typed arguments only. The host resolves returned indexes against the
-same snapshot so arbitrary JSON in record bodies never passes through Nu.
-
-Record steps are zero-based positions in the entire committed exchange, including
-the ingress prompt at step 0. The `tools`, `thinking`, and `failures` filters return
-parallel `steps` and `records` arrays in ledger order. The historical `failures`
-filter includes every non-completed tool record, including running and pending
-calls. Restrict to `status == failed` to count confirmed failures. Tool results
-inherit a name in the Nu view only when exactly one call has the same
-`tool_use_id`. Missing and ambiguous matches have a null name.
+defines session summaries, record summaries, tools, thinking, failures, and
+individual step selection. No client history or external console is required.
+MCP accepts typed arguments only. The host validates returned steps against the
+same snapshot and measures or reads payloads locally.
 
 The public `delegate` receipt includes the requested `handle` and the committed
 `exchange_id` on both success and durable failure. These two fields address a
 read without transferring the exchange. The handle is added on return only.
+
+With just a handle, `scrutinize` lists exchanges. With `xid`, choose either
+a filter or a step. The default `summary` lists all record metadata in ledger
+order. `thinking` and `tools` restrict the list to their respective record types.
+`failures` selects tool calls and results with status `failed`. Pending, running,
+and cancelled tool records remain visible under `tools`. Counts measure records.
+Each invocation can produce multiple records. There is no bulk body filter.
+
+Each row in `records` includes the original zero-based `step` (prompt at 0),
+`type`, and payload `bytes` in the excerpt representation. Responses include
+`phase`. Tools include `status`, `tool_use_id` and `tool_name`. A result inherits
+the name of the unique call with that ID, or null for missing or ambiguous
+matches. Filtering never renumbers steps. Exchange `status`, optional
+`outcome_code`, `trace.complete`, and `trace.omission_codes` accompany even an
+empty list. An incomplete trace can hide failures.
 
 With `xid` and `step`, the default is a 512-byte excerpt. Set `maxBytes` (4–65536)
 to change the budget. The response contains `xid`, `found`, `step`, and `excerpt` (null for a

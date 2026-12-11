@@ -32,42 +32,39 @@ export def "transcript open" [handle: string, xid: string, --workspace: path] {
     read-host {handle: $handle, xid: $xid, workspace: $workspace} | transcript steps
 }
 
-export def "transcript tools" [] {
-    let tools = $in | transcript steps | where _type in [tool_call tool_result]
-    let calls = $tools | where _type == tool_call | group-by tool_use_id
-    $tools | each {|row|
-        if $row._type == tool_call { return $row }
+# One metadata shape across all record listings. Resolve names before filtering
+# so a completed call can identify its failed result without exposing its input.
+export def "transcript summary" [] {
+    let rows = $in | transcript steps
+    let calls = $rows | where _type == tool_call | group-by tool_use_id
+    $rows | each {|row|
+        let summary = {step: $row.step, type: $row._type}
+        if $row._type == response { return ($summary | insert phase $row.phase) }
+        if $row._type not-in [tool_call tool_result] { return $summary }
         let matches = $calls | get --optional $row.tool_use_id | default []
-        # A missing or ambiguous correlation must not attribute a failure to a tool.
-        let name = if ($matches | length) == 1 { $matches.0.tool_name }
-        $row | upsert tool_name $name
+        let name = if $row._type == tool_call {
+            $row.tool_name
+        } else if ($matches | length) == 1 {
+            $matches.0.tool_name
+        }
+        $summary | merge {tool_name: $name, tool_use_id: $row.tool_use_id, status: $row.status}
     }
 }
 
-# Preserve the public filter: every non-completed tool record, including running calls.
+export def "transcript tools" [] {
+    transcript summary | where type in [tool_call tool_result]
+}
+
 export def "transcript failures" [] {
-    transcript tools | where status != completed
+    transcript tools | where status == failed
 }
 
 export def "transcript thinking" [] {
-    transcript steps | where _type == thinking
+    transcript summary | where type == thinking
 }
 
 export def "transcript step" [step: int] {
     transcript steps | where step == $step
-}
-
-export def "transcript summary" [] {
-    transcript steps | each {|row|
-        let name = $row.tool_name? | default $row.phase?
-        let summary = {
-            step: $row.step
-            type: $row._type
-            observed_at: $row.observed_at
-            source: $row.source
-        }
-        if $name == null { $summary } else { $summary | insert name $name }
-    }
 }
 
 export def "transcript exchanges" [] {

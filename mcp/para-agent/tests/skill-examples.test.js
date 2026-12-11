@@ -18,6 +18,7 @@ const expected = new Map([
     "scrutinize",
     "scrutinize",
     "scrutinize",
+    "scrutinize",
     "quarantine_status",
     "log",
     "find",

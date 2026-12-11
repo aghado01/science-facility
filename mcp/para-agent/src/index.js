@@ -23,7 +23,7 @@ import { Journal } from "./journal.js";
 import { runCaptured, finalizeOpenTurns, requestCancel, CAPTURE_DIALECTS } from "./capture.js";
 import { getNuProfileConfig } from "./profiles.js";
 import { TranscriptStore } from "./transcript.js";
-import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES, projectRecords, stepExcerpt } from "./transcript-views.ts";
+import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES, projectRecords, stepExcerpt, stepRecord } from "./transcript-views.ts";
 import { AdapterEngine } from "./adapters.js";
 import { ConversationGate } from "./conversation-gate.js";
 import { isWellFormedUnicode, sessionOf } from "./identity.js";
@@ -957,13 +957,14 @@ server.registerTool(
   {
     title: "Inspect exchange details (Progressive Disclosure)",
     description:
-      "Inspect a committed mediation exchange. Start with summary for zero-based steps. " +
+      "Inspect a committed mediation exchange. Use failures for failed tools or summary for all steps. " +
+      "Lists contain metadata only. Pass a returned step with the same handle and xid to drill down. " +
       "A step returns a bounded excerpt. Set full to true with a step only when you need the entire record.",
     inputSchema: {
       handle: canonicalIdentityInput("handle").describe("Pane target or session name."),
-      xid: z.string().optional().describe("Use receipt.exchange_id. If omitted, returns exchange summaries."),
-      filter: z.enum(["all", "thinking", "tools", "failures", "summary"]).default("summary")
-        .describe("Filter internal exchange records: 'summary', 'tools', 'thinking', 'failures', or 'all'."),
+      xid: z.string().min(1).optional().describe("Use receipt.exchange_id. If omitted, returns exchange summaries."),
+      filter: z.enum(["summary", "thinking", "tools", "failures"]).optional()
+        .describe("List step metadata within xid. Defaults to summary. Failures selects failed calls and results."),
       step: z.number().int().min(0).optional().describe("Read an original zero-based step within xid."),
       full: z.boolean().optional().describe("Return the entire step record without a size limit. Excludes offset and maxBytes."),
       maxBytes: z.number().int().min(4).max(MAX_EXCERPT_BYTES).optional()
@@ -971,10 +972,11 @@ server.registerTool(
       offset: z.number().int().min(0).optional().describe("Resume a step at excerpt.next_offset (UTF-8 bytes)."),
     },
   },
-  async ({ handle, xid, filter = "summary", step, full, maxBytes, offset }, extra) => {
+  async ({ handle, xid, filter, step, full, maxBytes, offset }, extra) => {
     let store = null;
     try {
-      if (step !== undefined && !xid) throw new Error("step requires xid.");
+      if ((filter || step !== undefined) && !xid) throw new Error("filter and step require xid.");
+      if (filter && step !== undefined) throw new Error("Choose a filter or an original step.");
       if (step === undefined && (full || maxBytes !== undefined || offset !== undefined)) {
         throw new Error("full, maxBytes and offset require a step.");
       }
@@ -995,35 +997,36 @@ server.registerTool(
       }
 
       const exchange = await store.select({ kind: "exchange", exchangeId: xid });
-      if (!exchange) return reply({ xid, found: false, record: null, records: [] });
+      if (!exchange) return reply({ xid, found: false });
 
       if (step !== undefined && !full) {
         const excerpt = await stepExcerpt(exchange, step, maxBytes, offset, extra.signal);
         return reply({ xid, found: true, step, excerpt });
       }
-      const projection = await projectRecords(exchange.records, filter, step, extra.signal);
       if (step !== undefined) {
         return reply({
           xid,
           found: true,
           step,
-          record: projection.records[0] ?? null,
+          record: await stepRecord(exchange.records, step, extra.signal),
           trace: exchange.trace,
         });
       }
 
+      const view = filter ?? "summary";
+      const records = await projectRecords(exchange.records, view, extra.signal);
       return reply({
         xid,
         found: true,
-        filter,
+        filter: view,
         status: exchange.status,
-        application: exchange.application,
-        model: exchange.model,
-        native: exchange.native,
-        trace: exchange.trace,
-        delivery: exchange.delivery,
-        count: projection.records.length,
-        ...projection,
+        outcome_code: exchange.outcome?.code,
+        trace: {
+          complete: exchange.trace.complete,
+          omission_codes: exchange.trace.omissions.map(({ code }) => code),
+        },
+        count: records.length,
+        records,
       });
     } catch (err) {
       return fail(err);

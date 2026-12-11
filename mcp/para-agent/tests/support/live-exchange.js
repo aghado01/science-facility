@@ -42,24 +42,28 @@ export async function liveExchange(t, application, token) {
     const { reply, receipt } = JSON.parse(delegated.content[0].text);
     assert.equal(receipt.status, "completed");
     assert.equal(reply.trimEnd(), token);
-    const scrutinized = await client.callTool({
-      name: "scrutinize", arguments: { handle, xid: receipt.exchange_id, filter: "all" },
-    });
-    assert.notEqual(scrutinized.isError, true, scrutinized.content[0].text);
-    const exchange = JSON.parse(scrutinized.content[0].text);
+    const inspect = async (args) => {
+      const result = await client.callTool({
+        name: "scrutinize", arguments: { handle, xid: receipt.exchange_id, ...args },
+      });
+      assert.notEqual(result.isError, true, result.content[0].text);
+      return JSON.parse(result.content[0].text);
+    };
+    const exchange = await inspect({});
     assert.equal(exchange.xid, receipt.exchange_id);
     assert.equal(exchange.status, "completed");
-    assert.equal(exchange.records[0].text, prompt);
-    const finals = exchange.records.filter((r) => r._type === "response" && r.phase === "final");
+    assert.equal((await inspect({ step: 0 })).excerpt.text, prompt);
+    const finals = exchange.records.filter((r) => r.type === "response" && r.phase === "final");
     assert.equal(finals.length, 1);
-    assert.equal(finals[0].text, reply);
+    const final = await inspect({ step: finals[0].step, full: true });
+    assert.equal(final.record.text, reply);
     assert.equal(receipt.prompt.sha256, createHash("sha256").update(prompt).digest("hex"));
     assert.equal(receipt.trace.complete, true);
     const store = new TranscriptStore({ workspaceRoot: root, sessionId: handle, mode: "read-only" });
     const raw = await fs.readFile(store.tracePath(receipt.exchange_id));
     assert.equal(createHash("sha256").update(raw).digest("hex"), receipt.trace.sha256);
     const frames = raw.toString("utf8").trimEnd().split(/\r?\n/).map((line) => JSON.parse(line));
-    return { receipt, exchange, frames };
+    return { receipt, final, frames };
   } finally {
     await client.close();
   }
