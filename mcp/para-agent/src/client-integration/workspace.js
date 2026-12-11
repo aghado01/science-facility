@@ -85,7 +85,8 @@ function isContained(root, candidate, paths) {
 
 const runFile = promisify(execFile);
 
-async function defaultReparseInspection({ physicalPath, stats, platform, fsOps }) {
+// "attributes" means only the Windows file attributes can settle this path.
+function reparseStateFromStats({ stats, platform, fsOps }) {
   if (typeof stats.isSymbolicLink === "function" && stats.isSymbolicLink()) return "reparse";
   if (typeof stats.isReparsePoint === "function") return stats.isReparsePoint() ? "reparse" : "passed";
   if (typeof stats.isReparsePoint === "boolean") return stats.isReparsePoint ? "reparse" : "passed";
@@ -93,15 +94,46 @@ async function defaultReparseInspection({ physicalPath, stats, platform, fsOps }
   if (platform !== "win32") return "passed";
   // Node lstat identifies links and junctions, but does not expose every reparse tag.
   if (process.platform !== "win32" || fsOps !== fs || !process.env.SystemRoot) return "unknown";
+  return "attributes";
+}
+
+// One Windows PowerShell process reads every path, each passed as data in its own variable.
+async function readReparseAttributes(physicalPaths) {
+  const env = { ...process.env, PARA_INSPECT_COUNT: String(physicalPaths.length) };
+  physicalPaths.forEach((physicalPath, index) => {
+    env[`PARA_INSPECT_PATH_${index}`] = physicalPath;
+  });
   const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const { stdout } = await runFile(powershell, [
     "-NoProfile", "-NonInteractive", "-Command",
-    "[int]([IO.File]::GetAttributes($env:PARA_INSPECT_PATH) -band [IO.FileAttributes]::ReparsePoint)",
+    "$ErrorActionPreference = 'Stop'; for ($i = 0; $i -lt [int]$env:PARA_INSPECT_COUNT; $i++) { "
+      + "[int]([IO.File]::GetAttributes([Environment]::GetEnvironmentVariable('PARA_INSPECT_PATH_' + $i)) "
+      + "-band [IO.FileAttributes]::ReparsePoint) }",
   ], {
-    env: { ...process.env, PARA_INSPECT_PATH: physicalPath },
+    env,
     windowsHide: true, timeout: 5000, maxBuffer: 4096,
   });
-  return stdout.trim() === "0" ? "passed" : "reparse";
+  const answers = stdout.trimEnd().split(/\r?\n/);
+  if (answers.length !== physicalPaths.length) throw new Error("reparse attribute answers do not match the paths");
+  return answers.map((answer) => (answer === "0" ? "passed" : "reparse"));
+}
+
+async function defaultReparseInspection(context) {
+  const state = reparseStateFromStats(context);
+  return state === "attributes" ? (await readReparseAttributes([context.physicalPath]))[0] : state;
+}
+
+async function proveAttributePaths(physicalPaths) {
+  if (physicalPaths.length === 0) return;
+  let states;
+  try {
+    states = await readReparseAttributes(physicalPaths);
+  } catch {
+    fail("CLIENT_CWD_REPARSE", "cwd reparse status could not be proven safe");
+  }
+  if (states.some((state) => state !== "passed")) {
+    fail("CLIENT_CWD_REPARSE", "cwd traverses a reparse point or has unknown reparse status");
+  }
 }
 
 async function inspectPhysicalDirectory({
@@ -169,47 +201,68 @@ export async function resolveWorkspace({
   }
   const components = parseLogicalCwd(cwd, platform, paths);
   const configuredRoot = paths.resolve(workspace.root);
-  const rootStats = await inspectPhysicalDirectory({
-    physicalPath: configuredRoot,
-    platform,
-    fsOps,
-    inspectReparse,
-  });
+  // An injected proof is still asked once per path, in walk order. The default proof admits a path
+  // that needs Windows attributes provisionally and reads all of them below in one PowerShell process,
+  // before any result is returned.
+  const attributePaths = [];
+  const inspect = inspectReparse === defaultReparseInspection
+    ? (context) => {
+      const state = reparseStateFromStats(context);
+      if (state !== "attributes") return state;
+      attributePaths.push(context.physicalPath);
+      return "passed";
+    }
+    : inspectReparse;
 
   let canonicalRoot;
+  let current;
   try {
-    canonicalRoot = await fsOps.realpath(configuredRoot);
-  } catch {
-    fail("CLIENT_CWD_MISSING", "workspace root cannot be resolved");
-  }
-  if (normalizePhysical(configuredRoot, platform, paths) !== normalizePhysical(canonicalRoot, platform, paths)) {
-    fail("CLIENT_CWD_REPARSE", "workspace root resolves through a reparse point");
-  }
-
-  let current = canonicalRoot;
-  for (const component of components) {
-    const candidate = paths.join(current, component);
-    await inspectPhysicalDirectory({
-      physicalPath: candidate,
+    const rootStats = await inspectPhysicalDirectory({
+      physicalPath: configuredRoot,
       platform,
       fsOps,
-      inspectReparse,
-      rootDevice: rootStats.dev,
+      inspectReparse: inspect,
     });
-    let canonicalCandidate;
+
     try {
-      canonicalCandidate = await fsOps.realpath(candidate);
+      canonicalRoot = await fsOps.realpath(configuredRoot);
     } catch {
-      fail("CLIENT_CWD_MISSING", "cwd component cannot be resolved");
+      fail("CLIENT_CWD_MISSING", "workspace root cannot be resolved");
     }
-    if (normalizePhysical(candidate, platform, paths) !== normalizePhysical(canonicalCandidate, platform, paths)) {
-      fail("CLIENT_CWD_REPARSE", "cwd component resolves through a reparse point");
+    if (normalizePhysical(configuredRoot, platform, paths) !== normalizePhysical(canonicalRoot, platform, paths)) {
+      fail("CLIENT_CWD_REPARSE", "workspace root resolves through a reparse point");
     }
-    if (!isContained(canonicalRoot, canonicalCandidate, paths)) {
-      fail("CLIENT_CWD_ESCAPE", "cwd resolves outside the configured workspace");
+
+    current = canonicalRoot;
+    for (const component of components) {
+      const candidate = paths.join(current, component);
+      await inspectPhysicalDirectory({
+        physicalPath: candidate,
+        platform,
+        fsOps,
+        inspectReparse: inspect,
+        rootDevice: rootStats.dev,
+      });
+      let canonicalCandidate;
+      try {
+        canonicalCandidate = await fsOps.realpath(candidate);
+      } catch {
+        fail("CLIENT_CWD_MISSING", "cwd component cannot be resolved");
+      }
+      if (normalizePhysical(candidate, platform, paths) !== normalizePhysical(canonicalCandidate, platform, paths)) {
+        fail("CLIENT_CWD_REPARSE", "cwd component resolves through a reparse point");
+      }
+      if (!isContained(canonicalRoot, canonicalCandidate, paths)) {
+        fail("CLIENT_CWD_ESCAPE", "cwd resolves outside the configured workspace");
+      }
+      current = canonicalCandidate;
     }
-    current = canonicalCandidate;
+  } catch (error) {
+    // A path admitted before the failure outranks it, as when each path was proven before the next.
+    await proveAttributePaths(attributePaths);
+    throw error;
   }
+  await proveAttributePaths(attributePaths);
 
   if (!isContained(canonicalRoot, current, paths)) {
     fail("CLIENT_CWD_ESCAPE", "cwd resolves outside the configured workspace");
