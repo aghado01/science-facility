@@ -8,6 +8,7 @@ import { MediatedTurnError } from "../src/mediated-turn.js";
 import { TranscriptStore } from "../src/transcript.js";
 import { memoryTransportPair } from "./support/memory-transport.js";
 import { validInvocationDescriptor } from "./support/fixtures.js";
+import { commitScrutinyFixture } from "./support/scrutiny-fixture.js";
 
 const { Client } = await importDependency("@modelcontextprotocol/sdk/client/index.js");
 
@@ -348,6 +349,49 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
       assert.deepEqual(await fs.readFile(filePath), damaged);
       assert.deepEqual(await fs.readFile(walPath), walBeforeStatus);
       await assert.rejects(fs.access(lockPath), { code: "ENOENT" });
+    });
+
+    await t.test("public failures view uses Nu and retains non-completed tool records in step order", async () => {
+      const handle = "view-test:0.1";
+      setMediatedTurnServiceForTesting({ delegate: (request) => commitScrutinyFixture(workspaceRoot, request) });
+      const delegated = await client.callTool({
+        name: "delegate", arguments: { handle, application: "codex", prompt: "Inspect the failures." },
+      });
+      assert.notEqual(delegated.isError, true, delegated.content[0].text);
+      const xid = parsedResult(delegated).receipt.exchange_id;
+      const inspect = (args) => client.callTool({ name: "scrutinize", arguments: { handle, xid, ...args } });
+      const failures = await inspect({ filter: "failures" });
+      assert.notEqual(failures.isError, true, failures.content[0].text);
+      assert.deepEqual(parsedResult(failures).records.map((row) => [row.tool_use_id, row.status]), [
+        ["find.1", "failed"], ["read.1", "failed"], ["find.2", "failed"], ["later", "running"], ["later", "cancelled"],
+      ]);
+      assert.deepEqual(parsedResult(failures).steps, [6, 7, 9, 10, 11]);
+      const tools = parsedResult(await inspect({ filter: "tools" }));
+      assert.deepEqual(tools.steps, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+      const thinking = parsedResult(await inspect({ filter: "thinking" }));
+      assert.deepEqual(thinking.steps, [1]);
+      assert.equal(thinking.records[0].text, "fixture thought");
+      const summary = parsedResult(await inspect({}));
+      assert.deepEqual(summary.records.map((record) => record.step), Array.from({ length: 13 }, (_, i) => i));
+      assert.equal(summary.records[4].name, "find");
+      assert.equal(summary.records[12].name, "final");
+      assert.deepEqual(parsedResult(await inspect({ step: 7 })).record, parsedResult(failures).records[1]);
+      const listing = parsedResult(await client.callTool({ name: "scrutinize", arguments: { handle } }));
+      assert.equal(listing.exchanges[0].tool_calls, 5);
+      assert.equal(listing.exchanges[0].thinking, 1);
+      assert.equal(listing.exchanges[0].exchange_id, xid);
+      const previous = process.env.PARA_NU_BIN;
+      try {
+        process.env.PARA_NU_BIN = path.join(workspaceRoot, "missing-nu");
+        for (const args of [{ filter: "failures" }, { filter: "all" }, { step: 0 }, {}, { xid: undefined }]) {
+          const unavailable = await inspect(args);
+          assert.equal(unavailable.isError, true);
+          assert.match(parsedResult(unavailable).error, /Transcript view .* failed/);
+        }
+      } finally {
+        if (previous === undefined) delete process.env.PARA_NU_BIN;
+        else process.env.PARA_NU_BIN = previous;
+      }
     });
 
     const skills = parsedResult(await client.callTool({ name: "skills", arguments: {} }));

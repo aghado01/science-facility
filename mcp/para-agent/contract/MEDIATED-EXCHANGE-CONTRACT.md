@@ -320,9 +320,21 @@ not contain that stage. Model comprehension or compliance is never inferable.
 
 ## Query and scrutiny
 
-Scrutiny accepts typed selectors for exchange summaries, `exchange_id`, record
-kind, or zero-based record step. Each selector reads the same snapshot for the
-duration of a request.
+The host resolves the handle and exact `xid`, validates the mediation ledger and
+WAL once per request, and selects a read-only snapshot. It sends metadata as JSON
+on stdin to the packaged Nu entry point. The plain module `src/transcript.nu`
+defines session summaries, record summaries, all steps, tools, thinking, failures,
+and individual step selection. No client history or external console is required.
+MCP accepts typed arguments only. The host resolves returned indexes against the
+same snapshot so arbitrary JSON in record bodies never passes through Nu.
+
+Record steps are zero-based positions in the entire committed exchange, including
+the ingress prompt at step 0. The `tools`, `thinking`, and `failures` filters return
+parallel `steps` and `records` arrays in ledger order. The historical `failures`
+filter includes every non-completed tool record, including running and pending
+calls. Restrict to `status == failed` to count confirmed failures. Tool results
+inherit a name in the Nu view only when exactly one call has the same
+`tool_use_id`. Missing and ambiguous matches have a null name.
 
 Unknown-session scrutiny returns an empty/not-found result without initializing
 a transcript. Provider errors become MCP `isError: true` and never successful

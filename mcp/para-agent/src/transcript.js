@@ -21,6 +21,7 @@ import {
 } from "./schema-validation.js";
 import { canonicalSemanticJson } from "./client-integration/semantic-json.js";
 import { AMBIGUOUS_COMMIT_QUARANTINE_REASON } from "./quarantine-contract.js";
+import { summarizeExchanges } from "./transcript-views.ts";
 import { isWellFormedUnicode } from "./identity.js";
 
 const HEADER_SCHEMA_V2_ID = "urn:science-facility:para-agent:schema:transcript-header:2";
@@ -705,7 +706,7 @@ export class TranscriptStore {
     return state.header ? structuredClone(state.header) : null;
   }
 
-  async select(selector = { kind: "summary" }) {
+  async select(selector = { kind: "summary" }, signal) {
     assertKnownKeys(selector, new Set(["kind", "exchangeId", "recordKind", "step"]), "transcript selector");
     const state = await this._readState();
     if (!state.exists) {
@@ -717,7 +718,7 @@ export class TranscriptStore {
       if (selector.exchangeId !== undefined || selector.recordKind !== undefined || selector.step !== undefined) {
         throw new TranscriptStoreError("TRANSCRIPT_SELECTOR_INVALID", "summary selector accepts no additional fields");
       }
-      return state.exchangeRows.map((exchange) => this._summarize(exchange));
+      return summarizeExchanges(state.exchangeRows, signal);
     }
 
     const exchangeId = requireString(selector.exchangeId, "exchangeId");
@@ -857,24 +858,6 @@ export class TranscriptStore {
       writer: this._writerEvidence(),
     };
     return assertAcceptanceWalRow(marker);
-  }
-
-  _summarize(exchange) {
-    return {
-      exchange_id: exchange.exchange_id,
-      exchange_index: exchange.exchange_index,
-      exchange_start: exchange.exchange_start,
-      exchange_end: exchange.exchange_end,
-      duration_ms: Date.parse(exchange.exchange_end) - Date.parse(exchange.exchange_start),
-      status: exchange.status,
-      application_id: exchange.application?.id,
-      model_id: exchange.model?.id,
-      records: exchange.records.length,
-      tool_calls: exchange.records.filter((record) => record._type === "tool_call").length,
-      thinking: exchange.records.filter((record) => record._type === "thinking").length,
-      trace_complete: exchange.trace.complete,
-      omissions: exchange.trace.omissions.length,
-    };
   }
 
   async _scanState() {

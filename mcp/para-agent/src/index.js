@@ -23,6 +23,7 @@ import { Journal } from "./journal.js";
 import { runCaptured, finalizeOpenTurns, requestCancel, CAPTURE_DIALECTS } from "./capture.js";
 import { getNuProfileConfig } from "./profiles.js";
 import { TranscriptStore } from "./transcript.js";
+import { projectRecords } from "./transcript-views.ts";
 import { AdapterEngine } from "./adapters.js";
 import { ConversationGate } from "./conversation-gate.js";
 import { isWellFormedUnicode } from "./identity.js";
@@ -969,14 +970,14 @@ server.registerTool(
       step: z.number().int().min(0).optional().describe("Inspect a single specific 0-based step index."),
     },
   },
-  async ({ handle, xid, filter = "summary", step }) => {
+  async ({ handle, xid, filter = "summary", step }, extra) => {
     let store = null;
     try {
       store = await readOnlyTranscriptFor(handle);
       if (!xid) {
         const [header, summaries] = await Promise.all([
           store.readHeader(),
-          store.select({ kind: "summary" }),
+          store.select({ kind: "summary" }, extra.signal),
         ]);
         return reply({
           session: sessionOf(handle),
@@ -988,43 +989,15 @@ server.registerTool(
       const exchange = await store.select({ kind: "exchange", exchangeId: xid });
       if (!exchange) return reply({ xid, found: false, record: null, records: [] });
 
+      const projection = await projectRecords(exchange.records, filter, step, extra.signal);
       if (step !== undefined) {
-        const stepRecord = exchange.records[step] ?? null;
         return reply({
           xid,
           found: true,
           step,
-          record: stepRecord,
+          record: projection.records[0] ?? null,
           trace: exchange.trace,
         });
-      }
-
-      let records;
-      switch (filter) {
-        case "tools":
-          records = exchange.records
-            .filter((record) => record._type === "tool_call" || record._type === "tool_result");
-          break;
-        case "thinking":
-          records = exchange.records.filter((record) => record._type === "thinking");
-          break;
-        case "failures":
-          records = exchange.records
-            .filter((record) => ["tool_call", "tool_result"].includes(record._type) && record.status !== "completed");
-          break;
-        case "summary":
-          records = exchange.records.map((record, index) => ({
-            step: index,
-            type: record._type,
-            name: record.tool_name ?? record.phase,
-            observed_at: record.observed_at,
-            source: record.source ?? record.source_ref,
-          }));
-          break;
-        case "all":
-        default:
-          records = exchange.records;
-          break;
       }
 
       return reply({
@@ -1037,8 +1010,8 @@ server.registerTool(
         native: exchange.native,
         trace: exchange.trace,
         delivery: exchange.delivery,
-        count: records.length,
-        records,
+        count: projection.records.length,
+        ...projection,
       });
     } catch (err) {
       return fail(err);
