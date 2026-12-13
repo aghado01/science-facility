@@ -1,17 +1,91 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { setImmediate as tick } from "node:timers/promises";
 import { AssignmentService } from "../src/v3/service.ts";
+import { WorkspaceTranscript } from "../src/v3/assembler.ts";
 import { WorkspaceWriter } from "../src/v3/store.ts";
 import { readPublished, route } from "../src/v3/snapshot.ts";
-import { failure, makeAcceptance, prepare } from "../src/v3/protocol.ts";
+import { attemptReference, failure, makeAcceptance, prepare } from "../src/v3/protocol.ts";
 import { completion, request, workspace } from "./support/assignment-fixture.js";
 
 const ready = async () => {};
 const normal = { ready, run: async a => completion(a) };
 const wait = (s, r, q) => s.wait(r.exchange_id, q.credential, 3000);
 const changeProof = q => ({ ...q.credential, secret: request().credential.secret });
+
+test("receipt recovery needs only the saved reference and never takes ownership", async t => {
+  const root = workspace(t), q = request();
+  const ref = attemptReference(q);
+  const peer = new AssignmentService(root, { ready: assert.fail, run: assert.fail }, { afterAcquire: assert.fail });
+  const unavailable = { code: "ATTEMPT_UNAVAILABLE" };
+  assert.throws(() => peer.recover(ref), unavailable);
+  assert.equal(existsSync(route(root).dir), false);
+  const writer = new AssignmentService(root, normal);
+  const result = await wait(writer, await writer.submit(q), q);
+  q.credential.secret = "mutated";
+  q.intent.prompt.text = "irrelevant";
+  assert.deepEqual(peer.recover(ref), result);
+  assert.deepEqual(Object.keys(ref).sort(), ["credential", "operation"]);
+  for (const bad of [
+    undefined, {}, { credential: ref.credential }, { ...ref, operation: "continue" },
+    { ...ref, credential: q.credential }, { ...ref, credential: { key: ref.credential.key } },
+  ]) assert.throws(() => peer.recover(bad), unavailable);
+  const elsewhere = new AssignmentService(workspace(t), normal);
+  assert.throws(() => elsewhere.recover(ref), unavailable);
+  assert.equal(JSON.stringify(result).includes(ref.credential.secret), false);
+});
+
+test("pending owner and peer waits replay only at entry and expiry when publication is unchanged", async t => {
+  const root = workspace(t), q = request(), finish = Promise.withResolvers();
+  const owner = new AssignmentService(root, {
+    ready, async run(a) { await finish.promise; return completion(a); },
+  });
+  const peer = new AssignmentService(root, normal);
+  const pending = await owner.submit(q);
+  t.after(() => finish.resolve());
+  const replay = t.mock.method(WorkspaceTranscript, "replay");
+  const observe = s => s.wait(pending.exchange_id, q.credential, 175);
+  assert.deepEqual(await Promise.all([observe(owner), observe(peer)]), [pending, pending]);
+  assert.equal(replay.mock.callCount(), 4);
+  assert.equal(peer.cancel(pending.exchange_id, q.credential), false);
+  const local = wait(owner, pending, q), remote = wait(peer, pending, q);
+  finish.resolve();
+  const [a, b] = await Promise.all([local, remote]);
+  assert.equal(a.status, "completed");
+  assert.deepEqual(a, b);
+});
+
+test("detaching many owner waiters leaves the job live and releases signal listeners", async t => {
+  const root = workspace(t), q = request(), finish = Promise.withResolvers();
+  let launches = 0;
+  const s = new AssignmentService(root, {
+    ready, async run(a) { launches++; await finish.promise; return completion(a); },
+  });
+  const pending = await s.submit(q);
+  t.after(() => finish.resolve());
+  const id = pending.exchange_id;
+  await assert.rejects(s.wait(id, changeProof(q), 500), { code: "FORBIDDEN" });
+  const long = new AbortController();
+  const remaining = s.wait(id, q.credential, 2 ** 32, long.signal);
+  for (let i = 0; i < 12; i++) {
+    const c = new AbortController();
+    const gone = assert.rejects(s.wait(id, q.credential, 3000, c.signal), { name: "AbortError" });
+    c.abort();
+    await gone;
+    assert.deepEqual(getEventListeners(c.signal, "abort"), []);
+  }
+  const second = wait(s, pending, q);
+  const replay = t.mock.method(WorkspaceTranscript, "replay");
+  finish.resolve();
+  const results = await Promise.all([remaining, second]);
+  assert.equal(replay.mock.callCount(), 1, "one verified snapshot serves both local waiters");
+  assert.equal(results[0].status, "completed");
+  assert.deepEqual(results[1], results[0]);
+  assert.deepEqual(getEventListeners(long.signal, "abort"), []);
+  assert.equal(launches, 1);
+});
 
 test("early waiter abort and reentrant readiness still produce a single launch and acceptance", async t => {
   const root = workspace(t);
@@ -83,6 +157,9 @@ test("host-bound retries authorize before disclosing intent or response", async 
   q.intent.binding.sender.participant_id = "A";
   const done = await wait(s, await s.submit(q), q);
   const other = { key: "host-key", principal: "verified-C" };
+  const ref = attemptReference(q);
+  assert.deepEqual(new AssignmentService(root, normal, registration).recover(ref), done);
+  assert.throws(() => s.recover({ ...ref, credential: other }), { code: "ATTEMPT_UNAVAILABLE" });
   assert.throws(() => s.inspect(done.exchange_id, other), { code: "FORBIDDEN" });
   await assert.rejects(s.submit({ ...q, credential: other }), { code: "FORBIDDEN" });
   assert.deepEqual(await new AssignmentService(root, normal, registration).submit(q), done);
@@ -195,6 +272,20 @@ test("readers never create storage or see unsynced tails, and writers reject tam
   assert.deepEqual(await service.submit(q), done);
 });
 
+test("a peer revalidates the journal on expiry even when the marker is unchanged", async t => {
+  const root = workspace(t), q = request();
+  const w = WorkspaceWriter.tryOpen(root);
+  const a = makeAcceptance(prepare(root, q), w.header, w.generation);
+  try { w.accept(a); } finally { w.close(); }
+  const peer = new AssignmentService(root, normal);
+  const pending = peer.wait(a.exchange_id, q.credential, 100);
+  const { journal } = route(root);
+  const bytes = readFileSync(journal);
+  bytes[1] ^= 1;
+  writeFileSync(journal, bytes);
+  await assert.rejects(pending, { code: "PUBLISHED_DIGEST_MISMATCH" });
+});
+
 test("a poisoned writer cannot dispatch after an ambiguous acceptance and recovers only once", t => {
   const root = workspace(t), q = request();
   const w = WorkspaceWriter.tryOpen(root, { afterAcceptanceSync() { throw new Error("publication failed"); } });
@@ -210,22 +301,30 @@ test("a poisoned writer cannot dispatch after an ambiguous acceptance and recove
     const recovered = WorkspaceWriter.tryOpen(root);
     try {
       assert.equal(recovered.ledger.summary(a.exchange_id).status, "interrupted");
+      assert.equal(recovered.ledger.summary(a.exchange_id).failure_code, "WRITER_RECOVERY");
       assert.equal(recovered.ledger.rows().length, 4);
     } finally { recovered.close(); }
   }
 });
 
-test("a failed marker write leaves a pending view until owner recovery repairs only the marker", async t => {
-  const root = workspace(t), q = request();
+test("a failed marker write reaches all local waiters and recovery repairs only the marker", async t => {
+  const root = workspace(t), q = request(), finish = Promise.withResolvers();
+  const fault = new Error("lost marker");
   let runs = 0;
-  const s = new AssignmentService(root, { ready, async run(a) { runs++; return completion(a); } },
-    { afterTerminalSync() { throw new Error("lost marker"); } });
+  const s = new AssignmentService(root, {
+    ready, async run(a) { runs++; await finish.promise; return completion(a); },
+  }, { afterTerminalSync() { throw fault; } });
   const receipt = await s.submit(q);
-  await assert.rejects(wait(s, receipt, q), /lost marker/);
-  assert.equal(readPublished(root).summary(receipt.exchange_id).status, "pending");
+  const waiting = Promise.all([1, 2].map(() => assert.rejects(wait(s, receipt, q), err => err === fault)));
+  finish.resolve();
+  await waiting;
+  assert.throws(() => s.recover(attemptReference(q)), err => err === fault);
+  const peer = new AssignmentService(root, normal);
+  assert.deepEqual(peer.recover(attemptReference(q)), receipt);
   const repaired = await s.submit(q);
   assert.equal(repaired.exchange_id, receipt.exchange_id);
   assert.equal(repaired.status, "completed");
+  assert.deepEqual(s.recover(attemptReference(q)), repaired);
   assert.equal(runs, 1);
   assert.equal(readPublished(root).rows().at(-1).recovered, true);
 });

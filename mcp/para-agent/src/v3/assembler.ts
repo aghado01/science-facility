@@ -157,6 +157,8 @@ export class WorkspaceTranscript {
     this.#nextIndex++;
   }
 
+  get workspace_id() { return this.#header.workspace_id; }
+
   rows() { return structuredClone(this.#rows); }
 
   // The retry index is rebuilt from acceptances, never a second authority.
@@ -184,6 +186,7 @@ export class WorkspaceTranscript {
 /** Bound read methods only. Never hand a caller the writer's mutable assembler. */
 export function reader(ledger: WorkspaceTranscript) {
   return Object.freeze({
+    workspace_id: ledger.workspace_id,
     summary: ledger.summary.bind(ledger), read: ledger.read.bind(ledger), rows: ledger.rows.bind(ledger),
     findAttempt: ledger.findAttempt.bind(ledger), authority: ledger.authority.bind(ledger),
   });

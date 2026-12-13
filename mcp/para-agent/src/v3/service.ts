@@ -1,9 +1,9 @@
 import { realpathSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import type { LedgerReader, Observation } from "./assembler.ts";
 import type { Acceptance, Endpoint } from "./records.ts";
 import { PersistedValidationError } from "../schema-validation.js";
 import { qualifyObservation } from "./qualification.ts";
-import type { Observation } from "./assembler.ts";
 import { WorkspaceWriter } from "./store.ts";
 import type { StoreHooks } from "./store.ts";
 import {
@@ -14,13 +14,16 @@ import {
   makeAcceptance,
   prepare,
   receipt,
+  recover as recoverLedger,
 } from "./protocol.ts";
-import type { Adapter, Credential, Prepared, Receipt, Request } from "./protocol.ts";
-import { readPublished } from "./snapshot.ts";
+import type { Adapter, AttemptReference, Credential, Prepared, Receipt, Request } from "./protocol.ts";
+import { readPublication, readPublished } from "./snapshot.ts";
 import { check } from "./validation.ts";
 
 const CANCEL_GRACE_MS = 250;
 const WAIT_POLL_MS = 25;
+// Node fires a timer after 1 ms when its delay exceeds a signed 32-bit integer.
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 interface ServiceHooks extends StoreHooks {
   resolvePrincipal?(principal: string): Endpoint | undefined;
@@ -31,14 +34,23 @@ interface Inflight {
   promise: Promise<Receipt>;
 }
 
+type Settlement = { ledger: LedgerReader | null } | { error: unknown };
+
 interface ActiveJob {
   controller: AbortController;
   abortReason: "cancel" | "timeout" | null;
   cancel: () => boolean;
+  /** Called once when the job settles, before the writer can be released. Must not throw. */
+  waiters: Set<(result: Settlement) => void>;
 }
 
 function fail(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
+}
+
+// Matches the rejection of an aborted node:timers/promises delay, whatever the signal's reason.
+function abortError(cause: unknown): Error {
+  return Object.assign(new Error("The operation was aborted", { cause }), { name: "AbortError", code: "ABORT_ERR" });
 }
 
 // A caller can stop waiting even before admission completes. The underlying
@@ -113,27 +125,86 @@ export class AssignmentService {
     return job ? job.cancel() : false;
   }
 
-  inspect(id: string, credential: Credential): Receipt {
-    const current = inspectLedger(readPublished(this.#root), id, credential);
-    const commitErr = this.#commitErrors.get(id);
+  #checked(current: Receipt): Receipt {
+    const commitErr = this.#commitErrors.get(current.exchange_id);
     if (commitErr && current.status === "pending") throw commitErr;
     return current;
+  }
+
+  // Keep only the receipt and the marker check across a wait, never the replayed transcript.
+  #observe(id: string, credential: Credential) {
+    const publication = readPublication(this.#root);
+    const current = this.#checked(inspectLedger(publication?.ledger ?? null, id, credential));
+    return { current, changed: publication?.changed };
+  }
+
+  inspect(id: string, credential: Credential): Receipt {
+    return this.#observe(id, credential).current;
+  }
+
+  /** Read-only recovery of a lost receipt. Never admits work or acquires a writer. */
+  recover(ref: AttemptReference): Receipt {
+    return this.#checked(recoverLedger(readPublished(this.#root), ref));
   }
 
   async wait(id: string, credential: Credential, waitMs: number, signal?: AbortSignal): Promise<Receipt> {
     check(typeof waitMs === "number" && Number.isFinite(waitMs) && waitMs >= 0, "INVALID_WAIT", "waitMs must be >= 0");
     signal?.throwIfAborted();
-    let current = this.inspect(id, credential);
-    if (current.status !== "pending" || waitMs === 0) return current;
-    const deadline = Date.now() + waitMs;
-    while (current.status === "pending") {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) return current;
-      await delay(Math.min(remaining, WAIT_POLL_MS), undefined, { signal });
-      signal?.throwIfAborted();
-      current = this.inspect(id, credential);
+    const deadline = performance.now() + waitMs;
+    for (;;) {
+      const { current, changed } = this.#observe(id, credential);
+      let remaining = deadline - performance.now();
+      if (!changed || current.status !== "pending" || remaining <= 0) return current;
+      // No await between the published read and subscription to a local completion.
+      const job = this.#active.get(id);
+      if (job) return this.#waitForJob(job, id, credential, remaining, signal);
+      // A peer can observe only publications. Reverify on change and at expiry.
+      do {
+        await delay(Math.min(remaining, WAIT_POLL_MS), undefined, { signal });
+        signal?.throwIfAborted();
+        remaining = deadline - performance.now();
+      } while (remaining > 0 && !changed());
     }
-    return current;
+  }
+
+  // The first of settlement, expiry or abort detaches the waiter from the others.
+  // Settlement and expiry both answer from the published ledger, synchronously, so
+  // a commit error is delivered before the writer can be released and reopened.
+  #waitForJob(
+    job: ActiveJob, id: string, credential: Credential, waitMs: number, signal?: AbortSignal,
+  ): Promise<Receipt> {
+    const { promise, resolve, reject } = Promise.withResolvers<Receipt>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const detach = (): void => {
+      clearTimeout(timer);
+      job.waiters.delete(finish);
+      signal?.removeEventListener("abort", abort);
+    };
+    const finish = (result?: Settlement): void => {
+      detach();
+      try {
+        if (!result) resolve(this.inspect(id, credential));
+        else if ("error" in result) reject(result.error);
+        else resolve(inspectLedger(result.ledger, id, credential));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    const abort = (): void => {
+      detach();
+      reject(abortError(signal?.reason));
+    };
+    const arm = (remaining: number): void => {
+      const slice = Math.min(remaining, MAX_TIMER_MS);
+      timer = setTimeout(() => {
+        if (remaining > slice) arm(remaining - slice);
+        else finish();
+      }, slice);
+    };
+    job.waiters.add(finish);
+    signal?.addEventListener("abort", abort, { once: true });
+    arm(waitMs);
+    return promise;
   }
 
   #ensureWriter(): WorkspaceWriter | null {
@@ -172,11 +243,28 @@ export class AssignmentService {
   }
 
   #startJob(writer: WorkspaceWriter, acceptance: Acceptance): void {
-    const job: ActiveJob = { controller: new AbortController(), abortReason: null, cancel: () => false };
+    const job: ActiveJob = {
+      controller: new AbortController(), abortReason: null, cancel: () => false, waiters: new Set(),
+    };
     this.#active.set(acceptance.exchange_id, job);
-    void this.#runJob(writer, acceptance, job).catch(err => {
-      this.#commitErrors.set(acceptance.exchange_id, err instanceof Error ? err : fail("COMMIT_FAILED", "Commit failed"));
+    void this.#runJob(writer, acceptance, job).catch(() => {
+      // Closing an idle writer can still fail after the durable outcome was delivered.
+      // Never attach this late error to another writer's receipts.
+      process.emitWarning("Assignment writer cleanup failed");
     });
+  }
+
+  #notify(job: ActiveJob, id: string): void {
+    if (!job.waiters.size) return;
+    // One final verified snapshot for all local waiters. Each rechecks its own proof.
+    let result: Settlement;
+    try {
+      const error = this.#commitErrors.get(id);
+      result = error ? { error } : { ledger: readPublished(this.#root) };
+    } catch (error) {
+      result = { error };
+    }
+    for (const wake of job.waiters) wake(result);
   }
 
   async #runJob(writer: WorkspaceWriter, acceptance: Acceptance, job: ActiveJob): Promise<void> {
@@ -230,11 +318,18 @@ export class AssignmentService {
           break;
         }
       }
+    } catch (err) {
+      // Record before waking waiters and before release, since reopening clears these errors.
+      this.#commitErrors.set(acceptance.exchange_id, err instanceof Error ? err : fail("COMMIT_FAILED", "Commit failed"));
     } finally {
       if (deadlineTimer !== null) clearTimeout(deadlineTimer);
       if (graceTimer !== null) clearTimeout(graceTimer);
       this.#active.delete(acceptance.exchange_id);
-      this.#releaseIfIdle();
+      try {
+        this.#notify(job, acceptance.exchange_id);
+      } finally {
+        this.#releaseIfIdle();
+      }
     }
   }
 }

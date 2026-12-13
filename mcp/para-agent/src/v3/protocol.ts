@@ -16,6 +16,12 @@ export type Intent = Pick<Acceptance, "continuation" | "requested_model" | "prom
     binding: Omit<Binding, "assignment_id">;
   } & ({ operation: "submit"; assignment_id?: never } | { operation: "continue"; assignment_id: string });
 export interface Request { credential: Credential; intent: Intent }
+/** Retain before submitting. The launch workspace supplies the remaining scope. */
+export interface AttemptReference { operation: Intent["operation"]; credential: Credential }
+
+export function attemptReference(request: Request): AttemptReference {
+  return { operation: request.intent.operation, credential: { ...request.credential } };
+}
 export interface Prepared { lookup: string; retry: Acceptance["retry"]; intent: Intent }
 export interface Receipt {
   exchange_id: string;
@@ -40,32 +46,35 @@ function authorize(allowed: unknown): asserts allowed {
   check(allowed, "FORBIDDEN", "Missing or invalid recovery authority");
 }
 
-function proof(workspace: string, operation: Intent["operation"], c: Credential) {
-  authorize(c && typeof c.key === "string" && c.key.trim() && c.key.isWellFormed());
+type Proof = Pick<Acceptance["retry"], "key_sha256" | "authorization">;
+
+function proof(workspace: string, operation: Intent["operation"], c: Credential): Proof | null {
+  if (!c || typeof c.key !== "string" || !c.key.trim() || !c.key.isWellFormed()) return null;
   const key_sha256 = semanticSha256(["attempt-v1", workspace, operation, c.key]);
   let authorization: Acceptance["retry"]["authorization"];
   if (c.principal !== undefined) {
-    authorize(c.secret === undefined && typeof c.principal === "string" &&
-      c.principal.trim() && c.principal.isWellFormed());
+    if (c.secret !== undefined || typeof c.principal !== "string" ||
+      !c.principal.trim() || !c.principal.isWellFormed()) return null;
     authorization = { kind: "host", principal_id: c.principal };
   } else {
-    authorize(/^[a-f0-9]{64}$/.test(c.key) && typeof c.secret === "string" &&
-      /^[a-f0-9]{64}$/.test(c.secret) && c.key !== c.secret);
+    if (!/^[a-f0-9]{64}$/.test(c.key) || typeof c.secret !== "string" ||
+      !/^[a-f0-9]{64}$/.test(c.secret) || c.key === c.secret) return null;
     authorization = { kind: "capability",
       verifier_sha256: semanticSha256(["recovery-v1", key_sha256, c.secret]) };
   }
   return { key_sha256, authorization };
 }
 
-function checkProof(prior: Acceptance["retry"], other: ReturnType<typeof proof>) {
+function matchesProof(prior: Proof, other: Proof | null) {
+  if (!other) return false;
   const a = prior.authorization, b = other.authorization;
-  authorize(prior.key_sha256 === other.key_sha256 && (a.kind === "host"
+  return prior.key_sha256 === other.key_sha256 && (a.kind === "host"
     ? b.kind === "host" && a.principal_id === b.principal_id
-    : b.kind === "capability" && timingSafeEqual(Buffer.from(a.verifier_sha256), Buffer.from(b.verifier_sha256))));
+    : b.kind === "capability" && timingSafeEqual(Buffer.from(a.verifier_sha256), Buffer.from(b.verifier_sha256)));
 }
 
 export function checkRetry(prior: Acceptance["retry"], expected: Acceptance["retry"]) {
-  checkProof(prior, expected);
+  authorize(matchesProof(prior, expected));
   check(prior.intent_version === expected.intent_version && prior.intent_sha256 === expected.intent_sha256,
     "IDEMPOTENCY_CONFLICT", "This attempt already names a different intent");
 }
@@ -74,6 +83,7 @@ export function prepare(root: string, request: Request, verifiedSender?: Endpoin
   const { intent, credential } = request;
   const { workspace_id, ledger_id } = route(root);
   const auth = proof(workspace_id, intent.operation, credential);
+  authorize(auth);
   const retry = { ...auth, intent_version: 1 as const, intent_sha256: semanticSha256(intent) };
   const p = { intent: structuredClone(intent), retry, lookup: retry.key_sha256 };
   const i = p.intent;
@@ -125,8 +135,24 @@ export function inspect(ledger: LedgerReader | null, id: string, credential: Cre
   authorize(ledger);
   const a = ledger.authority(id);
   authorize(a);
-  checkProof(a.retry, proof(a.workspace_id, a.operation, credential));
+  authorize(matchesProof(a.retry, proof(a.workspace_id, a.operation, credential)));
   return receipt(ledger, id);
+}
+
+/** Lookup only. A publication miss cannot establish that a submission was refused. */
+export function recover(ledger: LedgerReader | null, ref: AttemptReference): Receipt {
+  const operation = ref?.operation;
+  if (ledger && (operation === "submit" || operation === "continue")) {
+    const auth = proof(ledger.workspace_id, operation, ref.credential);
+    if (auth) {
+      const id = ledger.findAttempt(operation, auth.key_sha256);
+      const prior = id && ledger.authority(id);
+      if (id && prior && matchesProof(prior.retry, auth)) return receipt(ledger, id);
+    }
+  }
+  throw Object.assign(new Error("No authorized published receipt for this attempt. Acceptance is unknown."), {
+    code: "ATTEMPT_UNAVAILABLE",
+  });
 }
 
 export function failure(a: Acceptance, code: string, status: "failed" | "timeout" | "interrupted" = "failed"): Observation {

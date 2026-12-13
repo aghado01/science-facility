@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { attemptReference } from "../src/v3/protocol.ts";
 import { readPublished, readRows, route } from "../src/v3/snapshot.ts";
 import { request, workspace } from "./support/assignment-fixture.js";
 import { connect } from "./support/assignment-peer.js";
@@ -92,7 +93,14 @@ for (const phase of ["before-launch", "after-launch", "before-marker"]) {
     const before = readRows(readFileSync(route(root).journal));
     const id = before[1].exchange_id;
     assert.equal(before.at(-1).record_type, phase === "before-marker" ? "exchange" : "exchange_acceptance");
-    assert.equal(readPublished(root).summary(id)?.status, phase === "before-launch" ? undefined : "pending");
+    const ref = attemptReference(first);
+    const visible = await p("recover", ref);
+    if (phase === "before-launch") assert.equal(visible.error, "ATTEMPT_UNAVAILABLE");
+    else {
+      assert.equal(visible.status, "pending");
+      assert.equal(visible.exchange_id, id);
+    }
+    assert.deepEqual(lines(root, "winners"), []);
     const attempts = [p("submit", first), q("submit", first)];
     try {
       const loser = await Promise.race(attempts);
@@ -109,7 +117,11 @@ for (const phase of ["before-launch", "after-launch", "before-marker"]) {
     const again = await p("submit", first);
     assert.equal(again.status, expected);
     assert.equal(again.exchange_id, id);
-    if (expected === "interrupted") assert.equal(again.native_stop_confirmed, false);
+    assert.deepEqual(await q("recover", ref), again);
+    if (expected === "interrupted") {
+      assert.equal(again.failure_code, "WRITER_RECOVERY");
+      assert.equal(again.native_stop_confirmed, false);
+    }
     assert.deepEqual(lines(root), phase === "before-launch" ? [] : [id]);
     const rows = readPublished(root).rows();
     assert.equal(rows.length, 4);
@@ -117,3 +129,76 @@ for (const phase of ["before-launch", "after-launch", "before-marker"]) {
     assert.equal(rows[2].status, expected);
   });
 }
+
+test("lost reply: a peer recovers by operation without the prompt or exchange ID", async t => {
+  const root = workspace(t);
+  const [p, q] = await Promise.all([connect(t, root, "pause"), connect(t, root)]);
+  const first = request();
+  const ref = attemptReference(first);
+  const { credential } = ref;
+  const wrongSecret = { key: credential.key, secret: request().credential.secret };
+  const unknownKey = { key: request().credential.key, secret: credential.secret };
+  const abort = new AbortController();
+  const lost = assert.rejects(p("drop", first, abort.signal), /abort|cancel/i);
+  await until(async () => (await p("stats")).probes === 1);
+
+  const unavailable = await q("recover", ref);
+  assert.equal(unavailable.error, "ATTEMPT_UNAVAILABLE");
+  assert.ok(typeof unavailable.message === "string" && unavailable.message.length > 0);
+  assert.deepEqual(await q("recover", { operation: "submit", credential: wrongSecret }), unavailable);
+  assert.deepEqual(await q("recover", { operation: "submit", credential: unknownKey }), unavailable);
+  assert.deepEqual(await q("recover", { operation: "invalid", credential }), unavailable);
+  assert.deepEqual(await q("recover", { credential }), unavailable);
+  assert.deepEqual(await q("stats"), { probes: 0, launches: 0, admissions: 0 });
+
+  await p("ready");
+  await until(async () => (await p("stats")).admissions === 1);
+  abort.abort();
+  await lost;
+
+  const pending = await q("recover", ref);
+  assert.equal(pending.status, "pending");
+  assert.equal(typeof pending.exchange_id, "string");
+  assert.deepEqual(await q("inspect", { id: pending.exchange_id, credential }), pending);
+  assert.deepEqual(await q("recover", { operation: "submit", credential: wrongSecret }), unavailable);
+  assert.deepEqual(await q("recover", { operation: "submit", credential: unknownKey }), unavailable);
+  assert.deepEqual(await q("recover", { operation: "continue", credential }), unavailable);
+  assert.deepEqual(await q("recover", { operation: "invalid", credential }), unavailable);
+  assert.deepEqual(await q("recover", { credential }), unavailable);
+  assert.deepEqual(await p("stats"), { probes: 1, launches: 1, admissions: 1 });
+  assert.deepEqual(await q("stats"), { probes: 0, launches: 0, admissions: 0 });
+  assert.deepEqual(lines(root), [pending.exchange_id]);
+
+  const waiting = q("wait", { id: pending.exchange_id, credential, ms: 5000 });
+  await p("finish");
+  const done = await waiting;
+  assert.equal(done.status, "completed");
+  assert.equal(done.exchange_id, pending.exchange_id);
+  assert.deepEqual(await q("recover", ref), done);
+  assert.deepEqual(await q("inspect", { id: done.exchange_id, credential }), done);
+  assert.deepEqual(lines(root), [done.exchange_id]);
+
+  const { workspace_id, ledger_id } = route(root);
+  const address = { workspace_id, ledger_id, exchange_id: done.exchange_id, selector: "prompt" };
+  const follow = { ...request("C", "Is finding 11 still reachable?"), credential: first.credential };
+  Object.assign(follow.intent, { operation: "continue", assignment_id: done.assignment_id,
+    citations: [{ relation: "challenges", target: address, target_sha256: first.intent.prompt.sha256 }] });
+  const second = await q("submit", follow);
+  assert.equal(second.assignment_id, done.assignment_id);
+  assert.equal(second.status, "pending");
+  assert.notEqual(second.exchange_id, done.exchange_id);
+  const continued = await p("wait", { id: second.exchange_id, credential, ms: 5000 });
+  assert.equal(continued.status, "completed");
+  assert.equal(continued.exchange_id, second.exchange_id);
+
+  for (const client of [p, q]) {
+    assert.deepEqual(await client("recover", ref), done);
+    assert.deepEqual(await client("recover", attemptReference(follow)), continued);
+  }
+  assert.deepEqual(await p("inspect", { id: continued.exchange_id, credential }), continued);
+  assert.deepEqual(await p("recover", { operation: "continue", credential: wrongSecret }), unavailable);
+  assert.deepEqual(await p("recover", { operation: "continue", credential: unknownKey }), unavailable);
+  assert.deepEqual(lines(root), [done.exchange_id, continued.exchange_id]);
+  assert.deepEqual(await p("stats"), { probes: 1, launches: 1, admissions: 1 });
+  assert.deepEqual(await q("stats"), { probes: 1, launches: 1, admissions: 1 });
+});

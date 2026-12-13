@@ -67,6 +67,7 @@ async function perform(op, data, signal) {
     case "stats": return { probes, launches, admissions };
     case "ready": ready.resolve(); return true;
     case "finish": finish.resolve(); return true;
+    case "recover": return service.recover(data);
     case "inspect": return service.inspect(data.id, data.credential);
     case "wait": return service.wait(data.id, data.credential, data.ms, signal);
     case "read": {

@@ -99,8 +99,12 @@ export function publish(r: Route, generation: string, bytes: Buffer) {
   }
 }
 
-/** Each call opens a new, read-only snapshot. Ignore even a malformed unpublished tail. */
-export function readPublished(root: string): LedgerReader | null {
+/**
+ * Capture the notification token with the verified prefix so a publication
+ * between reading and starting a wait cannot be missed. Only the ledger
+ * returned here can supply a receipt. The token is just a reason to recheck.
+ */
+export function readPublication(root: string) {
   const r = route(root);
   for (let attempt = 0; attempt < 3; attempt++) {
     const boundary = readBoundary(r);
@@ -109,7 +113,15 @@ export function readPublished(root: string): LedgerReader | null {
     if (boundary !== readBoundary(r)) continue;
     const rows = readRows(prefix(r, boundary, data));
     checkHeader(r, rows[0]);
-    return reader(WorkspaceTranscript.replay(rows));
+    return {
+      ledger: reader(WorkspaceTranscript.replay(rows)),
+      changed: () => readBoundary(route(root)) !== boundary,
+    };
   }
   throw Object.assign(new Error("Publication changed during read"), { code: "SNAPSHOT_BUSY" });
+}
+
+/** Each call opens a new, read-only snapshot. Ignore even a malformed unpublished tail. */
+export function readPublished(root: string): LedgerReader | null {
+  return readPublication(root)?.ledger ?? null;
 }

@@ -96,7 +96,9 @@ with `pwsh -NoProfile -File ./tests/run.ps1 -Suite transcript-v3`.
 
 Use the [internal protocol](src/v3/protocol.ts) from a trusted host. For an unbound caller,
 obtain a random key and independent secret with `prepareCapability()` **before** submission.
-Retain both across reconnects. A principal must come from a verified host registration.
+Have the host keep `attemptReference(request)` before dispatch and across reconnects.
+It copies the operation and credential. Treat this as private host state. A principal
+must come from a verified host registration.
 For a host-bound sender, supply an independent `resolvePrincipal` mapping to the service.
 It must match both the participant and any claimed session. Do not expose those fields
 as caller-controlled MCP arguments.
@@ -106,10 +108,16 @@ as caller-controlled MCP arguments.
   authorization. Changing the key starts a new attempt. A fresh submission creates an
   assignment. A continuation names an existing assignment. Adapters without a native
   reservation check reject resume before dispatch.
+- `recover(reference)` looks up a published receipt in the same workspace without the
+  original prompt or exchange ID. It never takes the writer lease, runs preflight or
+  dispatches. `ATTEMPT_UNAVAILABLE` covers unpublished, missing and unauthorized attempts.
+  Acceptance is still unknown. Keep the same reference and avoid starting a new attempt.
 - `inspect(id, credential)` and `wait(id, credential, waitMs, signal?)` read published state.
-  A wait timeout returns the latest receipt. Aborting a wait or a submission RPC detaches
-  the waiter. Only owner-local `cancel(id, credential)` or the execution deadline requests
-  adapter cancellation. If stop remains unconfirmed, the lane stays quarantined.
+  Local waiters share a verified snapshot when the job settles. Peers poll the publication
+  marker and reverify the journal on change or expiry. A wait timeout returns the latest
+  receipt. Aborting a wait or a submission RPC detaches the waiter. Only owner-local
+  `cancel(id, credential)` or the execution deadline requests adapter cancellation.
+  If stop remains unconfirmed, the lane stays quarantined.
 - One writer owns preflight, dispatch and finalization across concurrent lanes. It releases
   at idle, even if the host stays open. A peer can read pending prompts and recover an
   authorized retry while the writer runs. `OWNER_BUSY` means acceptance is unknown.
@@ -123,10 +131,13 @@ contains no transcript or retry table. Never delete a live lock file. The
 `published.json`. It never repairs the journal. Keep the directory together. Copied or
 relocated ledgers fail the workspace identity check.
 
-On takeover the writer validates the journal, repairs a missing terminal marker and
-interrupts remaining pending work. No automatic replay occurs. A crash can leave zero
-launches or one launch whose outcome is unknown. A torn row or changed published prefix
-blocks further writes. This design targets small local transcripts and process exits.
+On publication failure the owner reports the original error to attached waiters. Peers
+see only the last published state. On takeover the writer validates the journal, repairs
+a missing terminal marker and marks unfinished exchanges interrupted with
+`WRITER_RECOVERY`. Takeover can happen within one process. No automatic replay occurs.
+A crash can leave zero launches or one launch whose outcome is unknown. A torn row or
+changed published prefix blocks further writes. This design targets small local
+transcripts and process exits.
 It replays the journal on open and makes no guarantee about power loss or network filesystems.
 
 Run `pwsh -NoProfile -File ./tests/run.ps1 -Suite assignment-service` for lifecycle tests

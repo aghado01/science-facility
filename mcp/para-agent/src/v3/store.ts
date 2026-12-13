@@ -194,7 +194,8 @@ export class WorkspaceWriter {
     for (const row of this.#ledger.rows()) {
       if (row.record_type !== "exchange_acceptance") continue;
       if (this.#ledger.summary(row.exchange_id)?.status !== "pending") continue;
-      const observation = failure(row, "SERVER_RESTART_RECOVERY", "interrupted");
+      // A lease can turn over within one process. Only the missing terminal is known.
+      const observation = failure(row, "WRITER_RECOVERY", "interrupted");
       this.#appendTerminal(this.#ledger.commit(row.exchange_id, observation, { recovered: true }));
     }
     this.#publish();
