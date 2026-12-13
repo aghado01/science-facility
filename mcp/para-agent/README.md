@@ -137,6 +137,7 @@ two disposable stdio peers. It needs a signed-in supported CLI. The test removes
 workspace, including the private `.para-agent/v3/traces` captures. Claude may retain
 native sessions. Set `PARA_REVIEW_RECEIPT` to a new file path to save the test's prompts,
 reports, selected passage and observations without recovery secrets or raw streams.
+The test reserves the file before launching and leaves it empty if a later check fails.
 
 ## Install
 

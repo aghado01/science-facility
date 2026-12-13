@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { semanticSha256 } from "../client-integration/semantic-json.js";
+import { resolveWorkspace } from "../client-integration/workspace.js";
 import { ProcessNativeClient } from "../native-client.js";
 import { PersistedValidationError } from "../schema-validation.js";
 import type { LedgerReader, Observation } from "./assembler.ts";
@@ -57,6 +58,7 @@ export function claudeProfile(root: string, executable: string): Adapter {
     if (value) env[name] = value;
   }
   const target = route(root);
+  const workspace = { id: "packet-" + target.workspace_id, root: realpathSync.native(root) };
   const cwd = join(target.dir, "packet");
   const traces = join(target.dir, "traces");
   const store = semanticSha256(["claude-default-v1", realpathSync.native(process.env.USERPROFILE), cwd]);
@@ -67,6 +69,12 @@ export function claudeProfile(root: string, executable: string): Adapter {
         intent.requested_model === MODEL, "UNSUPPORTED_PROFILE", "Unsupported packet profile or model");
       ensureFolder(cwd);
       ensureFolder(traces);
+      // Windows lstat alone cannot rule out all reparse points. Apply the same
+      // host directory checks as managed clients before invoking the CLI.
+      await Promise.all(["packet", "traces"].map(name => {
+        const location = { workspace, cwd: ".para-agent/v3/" + name, platform: process.platform };
+        return resolveWorkspace(location);
+      }));
       const probe = await client.run({ executable: binary, args: ["--version"], cwd, env, prompt: "", timeoutMs: 5000 });
       check(probe.ok && probe.stdout.toString("utf8").trim() === VERSION + " (Claude Code)",
         "CLAUDE_VERSION", "Claude CLI version was not qualified for packet persistence");

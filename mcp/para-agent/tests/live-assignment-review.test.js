@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -41,6 +41,10 @@ async function finish(peer, accepted, credential) {
 
 test("live Claude packet: idle writer handoff, same-session challenge and fresh reconstruction",
   { skip: process.platform !== "win32" }, async t => {
+    // Refuse a missing, inaccessible or occupied destination before spending any turns.
+    const file = process.env.PARA_REVIEW_RECEIPT;
+    const receipt = file ? openSync(file, "wx", 0o600) : undefined;
+    if (receipt !== undefined) t.after(() => closeSync(receipt));
     // Node runs after hooks in registration order. Close both peers before
     // deleting the workspace, including when a check fails with a turn in flight.
     const cleanup = [];
@@ -142,9 +146,9 @@ test("live Claude packet: idle writer handoff, same-session challenge and fresh 
     assert.notEqual(one.summary.native.conversation_id, three.summary.native.conversation_id);
     assert.notEqual(one.summary.binding.receiver.session_id, three.summary.binding.receiver.session_id);
     assert.equal(new Set(exchanges.map(e => e.summary.native.turn_id)).size, 3);
-    if (process.env.PARA_REVIEW_RECEIPT) {
-      writeFileSync(process.env.PARA_REVIEW_RECEIPT, JSON.stringify({
+    if (receipt !== undefined) {
+      writeFileSync(receipt, JSON.stringify({
         challenge, passage, launches: { A: 1, C: 2 }, exchanges,
-      }, null, 2) + "\n", { flag: "wx" });
+      }, null, 2) + "\n");
     }
   });
