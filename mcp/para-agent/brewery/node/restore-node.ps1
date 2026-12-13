@@ -64,8 +64,10 @@ try {
     if ($runtimeMode -eq 'local') { Install-LocalNode }
     $node = Resolve-ParaNode
     if ($moduleMode -eq 'system') {
-        & $node (Join-Path $packageRoot 'src/deps.js')
-        if ($LASTEXITCODE -ne 0) { throw 'Para-agent dependency resolution failed.' }
+        foreach ($module in 'src/deps.ts', 'src/schema-validator.ts') {
+            & $node (Join-Path $packageRoot $module)
+            if ($LASTEXITCODE -ne 0) { throw "Para-agent dependency resolution failed for $module." }
+        }
         Write-Host "Verified system packages with $node"
         return
     }

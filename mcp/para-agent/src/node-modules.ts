@@ -33,10 +33,30 @@ export function resolveDependency(specifier: string): string {
   return filename;
 }
 
-export function requireDependency(specifier: string) {
+// The launcher selects the package graph. Use the declarations of the same
+// require-resolved entries for type checking, without static runtime imports.
+interface RequiredModules {
+  "zod": typeof import("zod");
+  "ajv": typeof import("ajv").Ajv;
+  "ajv/dist/2020.js": typeof import("ajv/dist/2020.js").Ajv2020;
+  "ajv-formats": import("ajv-formats").FormatsPlugin;
+}
+
+interface ImportedModules {
+  "@modelcontextprotocol/sdk/server/mcp.js": typeof import("@modelcontextprotocol/sdk/server/mcp.js");
+  "@modelcontextprotocol/sdk/server/stdio.js": typeof import("@modelcontextprotocol/sdk/server/stdio.js");
+  "@modelcontextprotocol/sdk/client/index.js": typeof import("@modelcontextprotocol/sdk/client/index.js");
+  "@modelcontextprotocol/sdk/inMemory.js": typeof import("@modelcontextprotocol/sdk/inMemory.js");
+}
+
+export function requireDependency<K extends keyof RequiredModules>(specifier: K): RequiredModules[K];
+export function requireDependency(specifier: string): unknown;
+export function requireDependency(specifier: string): unknown {
   return requireFrom(resolveDependency(specifier));
 }
 
-export function importDependency(specifier: string) {
+export function importDependency<K extends keyof ImportedModules>(specifier: K): Promise<ImportedModules[K]>;
+export function importDependency(specifier: string): Promise<unknown>;
+export function importDependency(specifier: string): Promise<unknown> {
   return import(pathToFileURL(resolveDependency(specifier)).href);
 }

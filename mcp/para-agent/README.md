@@ -40,6 +40,31 @@ These are separate evidence systems. `send`, `read`, `wait`, `run`, and `exec` r
 
 The frozen boundary is [MEDIATED-EXCHANGE-CONTRACT.md](contract/MEDIATED-EXCHANGE-CONTRACT.md). The bundled [primary-agent skill](skills/primary/SKILL.md) teaches the public operations, but it is a downstream guidance projection: live MCP schemas and the frozen contract remain authoritative.
 
+### Engineering checks
+
+Node runs the TypeScript directly. The [compiler configuration](tsconfig.json)
+requires erasable syntax and explicit type imports. For new v3 code, keep the
+assignment service independent of concrete clients and let the host inject an
+adapter. The reader can reconstruct published facts without loading the writer,
+process transport or MCP server. The [import test](tests/architecture.test.ts)
+checks these runtime boundaries and limits direct imports of unchecked JavaScript.
+
+Keep three checks together when extending the protocol.
+
+- At the MCP boundary, compare actual discovery schemas with calls through the
+  SDK. The [in-memory example](tests/mcp-boundary.test.ts) uses strict objects,
+  tagged alternatives under a named field and a structured reply.
+- At the process boundary, check the inferred request and result types as
+  [consumers see them](tests/type-contracts.ts). Exercise the runtime paths
+  with [real child processes](tests/native-client.test.js).
+- For persisted rows, keep top-level field names aligned with the JSON Schema.
+  Use [fixtures and replay](tests/transcript-v3.test.js) to test values and
+  relationships across rows.
+
+Run `pwsh -NoProfile -File ./tests/run.ps1` for the bounded suite. Register
+new `.test.ts` and `.test.js` suites in [the manifest](tests/test-manifest.json).
+The typecheck covers TypeScript and leaves the remaining JavaScript unchecked.
+
 ### Workspace transcript v3 experiment
 
 The [v3 registry](src/schemas/transcript-v3.schema.json) and [assembler](src/v3/assembler.ts)
@@ -243,7 +268,7 @@ $env:PARA_NODE_MODULES = 'system'
 $env:NODE_PATH = '/absolute/path/to/shared/node_modules'
 ```
 
-The [brewery manifest](brewery/node/package.json) lists the runtime packages under `dependencies`. The bounded typecheck also needs `typescript` and `@types/node` from the selected search path. The checked-in `tsconfig.json` supplies the local editor default. The bounded runner passes the selected type root to the compiler.
+The [brewery manifest](brewery/node/package.json) lists the runtime packages under `dependencies`. The bounded typecheck also needs `typescript` and `@types/node` from the selected search path. The checked-in `tsconfig.json` supplies the local editor default. The bounded runner checks declaration paths against the selected package entries. In system mode it uses a temporary compiler configuration for those entries, including packages selected through `NODE_PATH`.
 
 The repository MCP registration uses the launcher directly. For a separate client, replace the example paths below with absolute paths on that host. A GUI client can set the runtime variables in the registration's `env` block.
 

@@ -21,7 +21,7 @@ test("authoritative manifest lists every top-level test suite exactly once with 
     .filter((entry) => entry.isFile())
     .map((entry) => entry.name);
   const discoveredNode = files
-    .filter((name) => name.endsWith(".test.js"))
+    .filter((name) => /\.test\.[jt]s$/.test(name))
     .sort();
   const listedNode = entries
     .filter((entry) => entry.runner === "node-test")

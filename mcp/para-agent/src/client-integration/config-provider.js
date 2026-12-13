@@ -11,7 +11,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Ajv2020, addFormats } from "../deps.js";
+import { createSchemaValidator } from "../schema-validator.ts";
 
 import { ClientIntegrationError } from "./errors.js";
 
@@ -238,11 +238,7 @@ function assertSessionSemantics(profile) {
 }
 
 async function compileValidators(schemaPaths, suppliedAjv) {
-  const ajv = suppliedAjv ?? addFormats(new Ajv2020({
-    allErrors: true,
-    strict: true,
-    validateFormats: true,
-  }));
+  const ajv = suppliedAjv ?? createSchemaValidator();
   try {
     const schemas = await Promise.all([
       fs.readFile(schemaPaths.integrations, "utf8"),

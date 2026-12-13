@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Ajv2020, addFormats } from "./deps.js";
+import { createSchemaValidator } from "./schema-validator.ts";
 
 import { AMBIGUOUS_COMMIT_QUARANTINE_REASON } from "./quarantine-contract.js";
 import { assertReadinessDescriptor } from "./client-integration/readiness.js";
@@ -182,12 +182,7 @@ export const acceptanceWalV2Schema = {
   ],
 };
 
-const ajv = new Ajv2020({
-  allErrors: true,
-  strict: true,
-  validateFormats: true,
-});
-addFormats(ajv);
+const ajv = createSchemaValidator();
 
 export const validateHeaderV2Schema = ajv.compile(transcriptHeaderV2Schema);
 export const validateExchangeV2Schema = ajv.compile(transcriptExchangeV2Schema);

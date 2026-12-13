@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { ProcessNativeClient } from "../src/native-client.js";
+import { ProcessNativeClient } from "../src/native-client.ts";
 import { claudeArgs, claudeObservation, MODEL } from "../src/v3/claude.ts";
 import { claudeProfile, PROFILE } from "../src/v3/claude-profile.ts";
 import { prepareCapability } from "../src/v3/protocol.ts";

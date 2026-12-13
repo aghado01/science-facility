@@ -11,7 +11,7 @@
  * Backend is any tmux-compatible multiplexer: psmux on Windows, tmux elsewhere.
  */
 
-import { McpServer, StdioServerTransport, z } from "./deps.js";
+import { McpServer, StdioServerTransport, z } from "./deps.ts";
 
 import os from "node:os";
 import path from "node:path";
@@ -23,7 +23,7 @@ import { Journal } from "./journal.js";
 import { runCaptured, finalizeOpenTurns, requestCancel, CAPTURE_DIALECTS } from "./capture.js";
 import { getNuProfileConfig } from "./profiles.js";
 import { TranscriptStore } from "./transcript.js";
-import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES } from "./transcript-views.ts";
+import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES } from "./transcript-excerpt.ts";
 import { DEFAULT_LIST_LIMIT, MAX_LIST_BYTES, MAX_LIST_LIMIT } from "./transcript-listing.ts";
 import { SCRUTINY_FILTERS, scrutinize } from "./scrutiny.ts";
 import { reply } from "./tool-reply.ts";
@@ -31,7 +31,7 @@ import { AdapterEngine } from "./adapters.js";
 import { ConversationGate } from "./conversation-gate.js";
 import { isWellFormedUnicode, sessionOf } from "./identity.js";
 import { MediatedTurnError, MediatedTurnService } from "./mediated-turn.js";
-import { ProcessNativeClient } from "./native-client.js";
+import { ProcessNativeClient } from "./native-client.ts";
 import { deriveConversationKey } from "./quarantine-reconciliation.js";
 import { RawTraceSink } from "./raw-trace.js";
 import {

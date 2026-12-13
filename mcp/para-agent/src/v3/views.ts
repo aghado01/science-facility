@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AssemblyRecord } from "../normalized-record.ts";
-import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES } from "../transcript-views.ts";
+import { DEFAULT_EXCERPT_BYTES, MAX_EXCERPT_BYTES, excerptBytes, validExcerptBudget } from "../transcript-excerpt.ts";
 import type { Address, Citation, Entry, Header, Selector, Terminal } from "./records.ts";
 
 export type ViewErrorCode =
@@ -57,11 +57,6 @@ function payloadText(record: AssemblyRecord): string {
   if (record._type === "tool_call") return JSON.stringify(record.input);
   if (record._type === "tool_result") return JSON.stringify(record.result);
   return record.text;
-}
-
-function isContinuationByte(buf: Uint8Array, index: number): boolean {
-  const b = buf[index];
-  return b !== undefined && (b & 0xc0) === 0x80;
 }
 
 export function projectFacts(entry: Entry) {
@@ -149,7 +144,7 @@ function pageBounds(options?: ReadContributionOptions) {
     throw new ViewError("INVALID_OFFSET", `invalid byte offset '${String(offset)}'`);
   }
   const maxBytes = options?.maxBytes ?? DEFAULT_EXCERPT_BYTES;
-  if (typeof maxBytes !== "number" || !Number.isSafeInteger(maxBytes) || maxBytes < 4 || maxBytes > MAX_EXCERPT_BYTES) {
+  if (!validExcerptBudget(maxBytes)) {
     throw new ViewError("INVALID_BUDGET", `maxBytes must be an integer in [4, ${MAX_EXCERPT_BYTES}]`);
   }
 
@@ -164,25 +159,13 @@ export function readBody(text: string, options?: ReadContributionOptions) {
 
 function sliceBody(text: string, offset: number, maxBytes: number, expected?: string) {
   const buf = Buffer.from(text, "utf8");
-  const total_bytes = buf.length;
   const sha256 = createHash("sha256").update(buf).digest("hex");
   if (expected !== undefined && expected !== sha256) {
     throw new ViewError("DIGEST_MISMATCH", `expected digest '${expected}', observed '${sha256}'`);
   }
-  if (offset > total_bytes || (offset < total_bytes && isContinuationByte(buf, offset))) {
+  const page = excerptBytes(buf, offset, maxBytes);
+  if (!page) {
     throw new ViewError("INVALID_OFFSET", `offset ${offset} is out of range or not a UTF-8 scalar boundary`);
   }
-
-  let end = Math.min(total_bytes, offset + maxBytes);
-  if (end < total_bytes) {
-    while (end > offset && isContinuationByte(buf, end)) end--;
-  }
-  return {
-    sha256,
-    text: buf.subarray(offset, end).toString("utf8"),
-    bytes: end - offset,
-    total_bytes,
-    offset,
-    next_offset: end < total_bytes ? end : null,
-  };
+  return { sha256, ...page };
 }

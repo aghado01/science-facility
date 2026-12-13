@@ -28,6 +28,7 @@ function providerCause(envelope: Record<string, unknown>): Cause | undefined {
   if (envelope.status === 401) return "authentication";
   if (envelope.status === 426) return "upgrade";
   if (error.subreason === "model_not_in_accessible_catalog") return "model";
+  return undefined;
 }
 
 function classify(detail: unknown): Cause | undefined {
@@ -52,6 +53,7 @@ function classify(detail: unknown): Cause | undefined {
   if (/^(?:unexpected status 401\b|not (?:logged|signed) in\b|your access token could not be refreshed\b)/i.test(message)) return "authentication";
   if (/^unexpected status 426\b/i.test(message)) return "upgrade";
   if (/^The (?:'[^'\r\n]+' model is not supported when using Codex with a ChatGPT account|requested model does not exist or you do not have access to it)\.?$/i.test(message)) return "model";
+  return undefined;
 }
 
 interface Frame { event: unknown }

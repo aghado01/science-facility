@@ -11,7 +11,7 @@ import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Ajv2020, addFormats } from "./deps.js";
+import { createSchemaValidator } from "./schema-validator.ts";
 
 import { AdapterError, REQUIRED_RECORD_FIELDS, projectRecord } from "./normalized-record.ts";
 export { AdapterError };
@@ -187,7 +187,7 @@ export class AdapterEngine {
   constructor({ adaptersDir = DEFAULT_ADAPTERS_DIR, schemaPath = DEFAULT_ADAPTER_SCHEMA, ajv = undefined } = {}) {
     this.adaptersDir = adaptersDir;
     this.schemaPath = schemaPath;
-    this.ajv = ajv ?? addFormats(new Ajv2020({ strict: true, allErrors: true }));
+    this.ajv = ajv ?? createSchemaValidator();
     this.adapters = new Map();
     this.initialized = false;
     this.validateProfile = null;

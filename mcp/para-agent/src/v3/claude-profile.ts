@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { semanticSha256 } from "../client-integration/semantic-json.js";
 import { resolveWorkspace } from "../client-integration/workspace.js";
-import { ProcessNativeClient } from "../native-client.js";
+import { ProcessNativeClient } from "../native-client.ts";
 import { PersistedValidationError } from "../schema-validation.js";
 import type { LedgerReader, Observation } from "./assembler.ts";
 import { claudeArgs, claudeObservation, MODEL } from "./claude.ts";

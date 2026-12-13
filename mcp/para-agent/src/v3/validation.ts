@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { Ajv2020, addFormats } from "../deps.js";
+import transcriptV3Schema from "../schemas/transcript-v3.schema.json" with { type: "json" };
+import { createSchemaValidator } from "../schema-validator.ts";
 import { semanticSha256 } from "../client-integration/semantic-json.js";
 import {
   assertExchangeEvidence, assertSchema, PersistedValidationError, sha256Utf8, transcriptExchangeV2Schema,
@@ -10,11 +10,8 @@ import { contribution } from "./views.ts";
 
 // Keep this registry off the live v2 startup path. The schema imports only
 // receiver record, delivery and trace coordinate definitions from v2.
-export const transcriptV3Schema = JSON.parse(
-  readFileSync(new URL("../schemas/transcript-v3.schema.json", import.meta.url), "utf8"),
-);
-const ajv = new Ajv2020({ allErrors: true, strict: true, validateFormats: true, ownProperties: true });
-addFormats(ajv);
+export { transcriptV3Schema };
+const ajv = createSchemaValidator({ ownProperties: true });
 ajv.addSchema(transcriptExchangeV2Schema);
 const validate = ajv.compile(transcriptV3Schema);
 

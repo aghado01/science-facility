@@ -1,4 +1,4 @@
-/** Wire records for a v3 workspace ledger. No live route writes this dialect yet. */
+/** Wire records for the internal v3 workspace ledger. */
 import type { AssemblyRecord, RawTraceRef, TerminalOutcome } from "../normalized-record.ts";
 
 export interface Header {

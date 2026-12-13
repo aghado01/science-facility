@@ -1,7 +1,7 @@
 // Disposable trusted stdio peer for the process suites. Never registered by the public server.
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { McpServer, StdioServerTransport, z } from "../../src/deps.js";
+import { McpServer, StdioServerTransport, z } from "../../src/deps.ts";
 import { AssignmentService } from "../../src/v3/service.ts";
 import { claudeProfile } from "../../src/v3/claude-profile.ts";
 import { reviewRequest } from "../../src/v3/review.ts";

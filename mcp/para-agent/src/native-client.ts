@@ -1,17 +1,125 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 const DEFAULT_TERMINATION_GRACE_MS = 1_000;
 
-function positiveInteger(value, name) {
+export interface NativeClientOptions {
+  readonly defaultTimeoutMs?: number;
+  readonly maxBufferBytes?: number;
+  readonly terminationGraceMs?: number;
+}
+
+export interface NativeStreamMeta {
+  /** Position in the observation order shared by stdout and stderr. */
+  readonly index: number;
+  readonly stream: "stdout" | "stderr";
+  readonly streamOffset: number;
+  readonly totalObservedBytes: number;
+}
+
+export type NativeStreamCallback = (chunk: Buffer, meta: NativeStreamMeta) => void;
+
+export interface NativeRunOptions {
+  readonly timeoutMs?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly onStdout?: NativeStreamCallback | undefined;
+  readonly onStderr?: NativeStreamCallback | undefined;
+}
+
+interface NativeProcessFields extends NativeRunOptions {
+  readonly executable: string;
+  readonly args: readonly string[];
+  /** Overrides the reported prompt size when the prompt does not travel on stdin. */
+  readonly reportedPromptBytes?: number;
+  readonly cwd?: string | undefined;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+/** When both prompt forms are supplied, promptBytes wins. */
+export type NativeRunRequest = NativeProcessFields & (
+  | { readonly prompt: string; readonly promptBytes?: undefined }
+  | { readonly promptBytes: Buffer; readonly prompt?: string }
+);
+
+/** The part of a finalized invocation plan that this transport reads. */
+export interface ProcessInvocationPlan {
+  readonly plan_version: 1;
+  readonly backend: { readonly kind: "process" };
+  readonly executable: string;
+  readonly argv: readonly string[];
+  readonly cwd?: string;
+  readonly environment: Readonly<Record<string, string>>;
+  readonly prompt:
+    | { readonly kind: "stdin_utf8"; readBytes(): Uint8Array }
+    | { readonly kind: "prompt_file"; readonly bytes: number };
+}
+
+export type NativeTerminationReason =
+  | "cancelled"
+  | "timeout"
+  | "max_buffer"
+  | "callback_failed"
+  | "write_failed";
+
+export type NativeOutcome = "completed" | "nonzero" | "spawn_failed" | NativeTerminationReason;
+
+export interface NativeErrorFact {
+  name: string;
+  code: string | null;
+  message: string;
+}
+
+export interface NativeTermination {
+  requested: boolean;
+  reason: NativeTerminationReason | null;
+  requestedSignal: NodeJS.Signals | null;
+  killAccepted: boolean | null;
+  escalated: boolean;
+  closed: boolean | null;
+  closedAfterRequest: boolean | null;
+}
+
+export interface NativeRunResult {
+  ok: boolean;
+  outcome: NativeOutcome;
+  executable: string;
+  args: string[];
+  pid: number | null;
+  spawned: boolean;
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  error: NativeErrorFact | null;
+  prompt: { bytes: number; writeCompleted: boolean; writeCompletedAt?: string };
+  stdout: Buffer;
+  stderr: Buffer;
+  output: {
+    stdoutBytes: number;
+    stderrBytes: number;
+    capturedBytes: number;
+    maxBufferBytes: number;
+    truncated: boolean;
+    observations: number;
+  };
+  termination: NativeTermination;
+  timing: { startedAt: number; endedAt: number; durationMs: number };
+}
+
+interface FinishDetails {
+  outcome: NativeOutcome;
+  code?: number | null;
+  childSignal?: NodeJS.Signals | null;
+  error?: unknown;
+}
+
+function positiveInteger(value: number, name: string): number {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new TypeError(`${name} must be a positive safe integer`);
   }
   return value;
 }
 
-function isWellFormedUnicode(text) {
+function isWellFormedUnicode(text: string): boolean {
   for (let i = 0; i < text.length; i++) {
     const unit = text.charCodeAt(i);
     if (unit >= 0xd800 && unit <= 0xdbff) {
@@ -25,23 +133,26 @@ function isWellFormedUnicode(text) {
   return true;
 }
 
-function errorFact(error) {
+function errorFact(error: unknown): NativeErrorFact | null {
   if (!error) return null;
+  // Callbacks can throw anything, so no field is assumed to exist.
+  const fact: { name?: unknown; code?: unknown; message?: unknown } = error;
   return {
-    name: String(error.name ?? "Error"),
-    code: error.code == null ? null : String(error.code),
-    message: String(error.message ?? error),
+    name: String(fact.name ?? "Error"),
+    code: fact.code == null ? null : String(fact.code),
+    message: String(fact.message ?? error),
   };
 }
 
-function validateRunRequest(request) {
+// Also called from JavaScript, where the compile-time contract is unavailable.
+function validateRunRequest(request: NativeRunRequest): void {
   if (!request || typeof request !== "object" || Array.isArray(request)) {
     throw new TypeError("run request must be an object");
   }
   if (typeof request.executable !== "string" || request.executable.length === 0) {
     throw new TypeError("executable must be a non-empty string");
   }
-  if (!Array.isArray(request.args) || request.args.some((arg) => typeof arg !== "string")) {
+  if (!Array.isArray(request.args) || request.args.some((arg: unknown) => typeof arg !== "string")) {
     throw new TypeError("args must be an array of strings");
   }
   if (request.promptBytes !== undefined) {
@@ -67,14 +178,14 @@ function validateRunRequest(request) {
       if (typeof value !== "string") throw new TypeError(`env.${name} must be a string`);
     }
   }
-  for (const callback of ["onStdout", "onStderr"]) {
+  for (const callback of ["onStdout", "onStderr"] as const) {
     if (request[callback] !== undefined && typeof request[callback] !== "function") {
       throw new TypeError(`${callback} must be a function when supplied`);
     }
   }
 }
 
-function emptyTermination() {
+function emptyTermination(): NativeTermination {
   return {
     requested: false,
     reason: null,
@@ -95,7 +206,12 @@ function emptyTermination() {
  * witness; it does not claim an ordering stronger than the two OS pipes expose.
  */
 export class ProcessNativeClient {
-  constructor(options = {}) {
+  defaultTimeoutMs: number;
+  maxBufferBytes: number;
+  terminationGraceMs: number;
+  children: Set<ChildProcessWithoutNullStreams>;
+
+  constructor(options: NativeClientOptions = {}) {
     this.defaultTimeoutMs = positiveInteger(
       options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS,
       "defaultTimeoutMs",
@@ -111,7 +227,10 @@ export class ProcessNativeClient {
     this.children = new Set();
   }
 
-  async runPlan(plan, { timeoutMs, signal, onStdout, onStderr } = {}) {
+  async runPlan(
+    plan: ProcessInvocationPlan,
+    { timeoutMs, signal, onStdout, onStderr }: NativeRunOptions = {},
+  ): Promise<NativeRunResult> {
     if (!plan || typeof plan !== "object" || Array.isArray(plan)) {
       throw new TypeError("invocation plan must be an object");
     }
@@ -142,23 +261,13 @@ export class ProcessNativeClient {
     });
   }
 
-  async run({
-    executable,
-    args,
-    prompt,
-    promptBytes,
-    reportedPromptBytes,
-    timeoutMs,
-    signal,
-    cwd,
-    env,
-    onStdout,
-    onStderr,
-  } = {}) {
-    const request = { executable, args, prompt, promptBytes, timeoutMs, signal, cwd, env, onStdout, onStderr };
+  async run(request: NativeRunRequest): Promise<NativeRunResult> {
     validateRunRequest(request);
+    const { executable, args, reportedPromptBytes, timeoutMs, signal, cwd, env, onStdout, onStderr } = request;
     const effectiveTimeoutMs = positiveInteger(timeoutMs ?? this.defaultTimeoutMs, "timeoutMs");
-    const promptBuffer = promptBytes !== undefined ? promptBytes : Buffer.from(prompt, "utf8");
+    const promptBuffer = request.promptBytes !== undefined
+      ? request.promptBytes
+      : Buffer.from(request.prompt, "utf8");
     const promptByteCount = reportedPromptBytes !== undefined ? reportedPromptBytes : promptBuffer.length;
     const startedAt = Date.now();
 
@@ -189,8 +298,8 @@ export class ProcessNativeClient {
       };
     }
 
-    return new Promise((resolve) => {
-      let child;
+    return new Promise<NativeRunResult>((resolve) => {
+      let child: ChildProcessWithoutNullStreams;
       try {
         child = spawn(executable, args, {
           cwd,
@@ -229,23 +338,23 @@ export class ProcessNativeClient {
       }
 
       this.children.add(child);
-      const stdoutChunks = [];
-      const stderrChunks = [];
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
       const observed = { stdout: 0, stderr: 0 };
       let capturedBytes = 0;
       let observationIndex = 0;
       let spawned = false;
       let promptWriteCompleted = false;
-      let promptWriteCompletedAt = null;
-      let forced = null;
+      let promptWriteCompletedAt: string | null = null;
+      let forced: { outcome: NativeTerminationReason; error: unknown } | null = null;
       let settled = false;
       let closed = false;
-      let timeoutTimer;
-      let escalationTimer;
-      let confirmationTimer;
+      let timeoutTimer: NodeJS.Timeout | undefined;
+      let escalationTimer: NodeJS.Timeout | undefined;
+      let confirmationTimer: NodeJS.Timeout | undefined;
       const termination = emptyTermination();
 
-      const cleanup = ({ keepChild = false } = {}) => {
+      const cleanup = ({ keepChild = false } = {}): void => {
         clearTimeout(timeoutTimer);
         clearTimeout(escalationTimer);
         clearTimeout(confirmationTimer);
@@ -253,7 +362,12 @@ export class ProcessNativeClient {
         if (!keepChild) this.children.delete(child);
       };
 
-      const makeResult = ({ outcome, code = null, childSignal = null, error = null }) => {
+      const makeResult = ({
+        outcome,
+        code = null,
+        childSignal = null,
+        error = null,
+      }: FinishDetails): NativeRunResult => {
         const endedAt = Date.now();
         return {
           ok: outcome === "completed",
@@ -285,7 +399,7 @@ export class ProcessNativeClient {
         };
       };
 
-      const finish = (details) => {
+      const finish = (details: FinishDetails): void => {
         if (settled) return;
         settled = true;
         const keepChild = !closed && spawned;
@@ -293,7 +407,7 @@ export class ProcessNativeClient {
         resolve(makeResult(details));
       };
 
-      const requestTermination = (outcome, error = null) => {
+      const requestTermination = (outcome: NativeTerminationReason, error: unknown = null): void => {
         if (forced || settled) return;
         forced = { outcome, error };
         termination.requested = true;
@@ -325,10 +439,14 @@ export class ProcessNativeClient {
         }, this.terminationGraceMs);
       };
 
-      const onAbort = () => requestTermination("cancelled");
+      const onAbort = (): void => requestTermination("cancelled");
       signal?.addEventListener("abort", onAbort, { once: true });
 
-      const captureChunk = (stream, callback, bucket) => (chunk) => {
+      const captureChunk = (
+        stream: NativeStreamMeta["stream"],
+        callback: NativeStreamCallback | undefined,
+        bucket: Buffer[],
+      ) => (chunk: Buffer): void => {
         if (settled) return;
         const raw = Buffer.from(chunk);
         const streamOffset = observed[stream];
@@ -402,7 +520,7 @@ export class ProcessNativeClient {
     });
   }
 
-  close() {
+  close(): void {
     for (const child of this.children) {
       try {
         child.kill("SIGKILL");

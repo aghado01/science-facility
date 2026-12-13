@@ -70,7 +70,8 @@ export async function transcriptListing(
   const { total, rows } = await projectRecords(exchange.records, filter, { from, limit }, signal);
   const codes = exchange.trace.omissions.map(({ code }) => code);
   return {
-    xid: exchange.exchange_id, found: true, filter, status: exchange.status, outcome_code: exchange.outcome?.code,
+    xid: exchange.exchange_id, found: true, filter, status: exchange.status,
+    ...(exchange.outcome?.code !== undefined && { outcome_code: exchange.outcome.code }),
     trace: { complete: exchange.trace.complete, omission_codes: codes },
     records: rows, total, from, cursorAt,
   };
@@ -146,6 +147,8 @@ export function listingReply(listing: Listing, reply: Reply): ReturnType<Reply> 
   }
   const { xid, filter, status, outcome_code, trace } = listing;
   return fitPage(listing, listing.records,
-    (page, records) => reply({ xid, found: true, filter, status, outcome_code, trace, ...page, records }),
+    (page, records) => reply({
+      xid, found: true, filter, status, ...(outcome_code !== undefined && { outcome_code }), trace, ...page, records,
+    }),
     (row) => "tool_use_id" in row ? reduced(row, ["tool_name", "tool_use_id"]) : []);
 }

@@ -95,7 +95,8 @@ export type Reply = typeof reply;
 export async function scrutinize(
   request: ScrutinyRequest, open: (handle: string) => Promise<TranscriptStore>, signal?: AbortSignal,
 ): Promise<ReturnType<Reply>> {
-  const { handle, xid, filter, limit, cursor, step, full, maxBytes, offset } = request;
+  const { step, full, maxBytes, offset, ...listingRequest } = request;
+  const { handle, xid, filter, limit, cursor } = listingRequest;
   if ((filter || step !== undefined) && !xid) throw new Error("filter and step require xid.");
   if (filter && step !== undefined) throw new Error("Choose a filter or an original step.");
   if (step !== undefined && (limit !== undefined || cursor !== undefined)) {
@@ -111,7 +112,7 @@ export async function scrutinize(
   const store = await open(handle);
   try {
     if (step === undefined || !xid) {
-      const listing = await store.listPage({ handle, xid, filter, limit, cursor }, signal);
+      const listing = await store.listPage(listingRequest, signal);
       return listingReply(listing, reply);
     }
     const exchange = await store.select({ kind: "exchange", exchangeId: xid });

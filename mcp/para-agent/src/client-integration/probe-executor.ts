@@ -6,40 +6,11 @@
  */
 
 import { spawn } from "node:child_process";
-
-export type ProbeRequest =
-  | { readonly kind: "command"; readonly executable: string; readonly argv: readonly string[]; readonly probe_id: string }
-  | { readonly kind: "static"; readonly probe_id: string };
-
-export function compileProbeRequest(kind: ProbeRequest["kind"], id: string, executable: string, argv: string[]): ProbeRequest {
-  return kind === "command"
-    ? { kind, executable, argv: [...argv], probe_id: id }
-    : { kind, probe_id: id };
-}
+import type { ProbeExecutor, ProbeResult } from "./probe.ts";
 
 export interface ProbeExecutionContext {
   readonly cwd: string;
   readonly environment: Readonly<Record<string, string>>;
-}
-
-export interface ProbeResult {
-  readonly exitCode: number | null;
-  readonly stdout: Buffer;
-  readonly stderr: Buffer;
-}
-
-interface Probe {
-  readonly dimension: string;
-  readonly request: ProbeRequest;
-}
-
-export type ProbeExecutor = (input: Probe & {
-  readonly signal: AbortSignal;
-  readonly maxOutputBytes: number;
-}) => Promise<ProbeResult>;
-
-export function executeProbe(executor: ProbeExecutor, probe: Probe, signal: AbortSignal, maxOutputBytes: number) {
-  return executor({ dimension: probe.dimension, request: probe.request, signal, maxOutputBytes });
 }
 
 export function createProcessProbeExecutor(context: ProbeExecutionContext): ProbeExecutor {

@@ -1,4 +1,4 @@
-import { compileProbeRequest, executeProbe } from "./probe-executor.ts";
+import { compileProbeRequest, executeProbe } from "./probe.ts";
 import { TextDecoder } from "node:util";
 
 import { ClientIntegrationError } from "./errors.js";

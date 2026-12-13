@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ProcessNativeClient } from "../src/native-client.js";
+import { ProcessNativeClient } from "../src/native-client.ts";
 
 const fixture = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -14,6 +14,35 @@ const fixture = path.join(
 function childArgs(mode) {
   return [fixture, mode];
 }
+
+test("invalid JS requests and pre-aborted calls never start a child", async t => {
+  const client = new ProcessNativeClient();
+  t.after(() => client.close());
+  const base = { executable: process.execPath, args: childArgs("echo") };
+  await assert.rejects(client.run(base), /prompt must be a string/);
+  await assert.rejects(client.run({ ...base, promptBytes: "wrong" }), /Buffer/);
+  await assert.rejects(client.run({ ...base, prompt: "", env: { KEY: undefined } }), /env.KEY/);
+  const result = await client.run({ ...base, prompt: "π", signal: AbortSignal.abort() });
+  assert.equal(result.outcome, "cancelled");
+  assert.equal(result.spawned, false);
+  assert.equal(result.termination.closed, null);
+  assert.deepEqual(result.prompt, { bytes: 2, writeCompleted: false });
+  assert.deepEqual(result.stdout, Buffer.alloc(0));
+  assert.equal(client.children.size, 0);
+});
+
+test("a non-Error thrown by a stream consumer preserves the failure and stop observation", async t => {
+  const client = new ProcessNativeClient();
+  t.after(() => client.close());
+  const result = await client.run({
+    executable: process.execPath, args: childArgs("echo"), prompt: "reply",
+    onStdout() { throw "consumer stopped"; },
+  });
+  assert.equal(result.outcome, "callback_failed");
+  assert.equal(result.termination.reason, "callback_failed");
+  assert.equal(result.termination.closed, true);
+  assert.deepEqual(result.error, { name: "Error", code: null, message: "consumer stopped" });
+});
 
 test("writes exact hostile multiline Unicode prompt bytes without an implicit newline", async (t) => {
   const client = new ProcessNativeClient();

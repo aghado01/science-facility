@@ -2,6 +2,11 @@
   "schema_version": 1,
   "bounded": [
     {
+      "id": "architecture",
+      "runner": "node-test",
+      "path": "architecture.test.ts"
+    },
+    {
       "id": "delegation",
       "runner": "node-test",
       "path": "delegation.test.js"
@@ -145,6 +150,11 @@
       "id": "mediated-turn",
       "runner": "node-test",
       "path": "mediated-turn.test.js"
+    },
+    {
+      "id": "mcp-boundary",
+      "runner": "node-test",
+      "path": "mcp-boundary.test.ts"
     },
     {
       "id": "mcp",
