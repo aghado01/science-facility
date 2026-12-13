@@ -81,7 +81,7 @@ contracts. Bounded v3 process tests use disposable stdio servers and a counting 
 
 #### Public assignment tools
 
-To enable the [four tools](src/assignment-tools.ts), set `PARA_ASSIGNMENT_CLAUDE` to the
+To enable the [assignment tools](src/assignment-tools.ts), set `PARA_ASSIGNMENT_CLAUDE` to the
 absolute path of the qualified Windows Claude executable in the trusted host launcher.
 Leave it unset to omit them. The launch workspace comes from `PARA_WORKSPACE_ROOT`
 or the server's working directory. Use this setting only for clients trusted to read
@@ -106,6 +106,8 @@ For a fresh review, the calling agent runs the following sequence.
 4. Call `assignment_read` with `{"query":{"op":"list"}}` to discover exchanges, or
    use `{"query":{"op":"read","exchange_id":"…","selector":"reply"}}` for the reply.
    Use `compare` with `earlier` and `later` exchange IDs in acceptance order.
+5. Call [`assignment_export`](#markdown-transcripts) with `{}` for the workspace
+   or `{"assignment_id":"…"}` for one assignment.
 
 For a challenge, prepare a new attempt with operation `continue`. Add `challenge` to
 the submit arguments with the predecessor `exchange_id`, whole reply `sha256`, and a
@@ -126,6 +128,36 @@ Run `pwsh -NoProfile -File ./tests/run.ps1 -Suite assignment-public` for bounded
 The optional `-Live -Suite live-assignment-public` uses one signed-in Claude turn, then
 reopens through a second launcher with an unavailable executable to check recovery.
 Claude may retain the native session after the temporary workspace is removed.
+
+#### Markdown transcripts
+
+Export any published v3 workspace or a saved v3 transcript locally. From the
+para-agent package directory, use the package's Node runtime.
+
+```sh
+node scripts/export-transcript.mjs ../..
+node scripts/export-transcript.mjs /path/to/workspace --assignment ID --out review.md
+node scripts/export-transcript.mjs /path/to/saved-rows.jsonl --out conversation.md
+```
+
+The workspace form reads the verified published prefix, even if a turn is
+pending. For a standalone archive, supply complete v3 rows as a JSON array or
+newline-delimited JSON. The CLI needs no running server, provider or sign-in.
+It cannot recover console, v2 or private provider history from v3.
+
+The MCP tool writes under `<workspace>/.para-agent/v3/exports/`. The CLI also
+accepts `--out` with a Markdown path in an existing directory. Saved files
+default to a content-derived name beside the source. Both return the path,
+prompt and final reply counts, snapshot ID, byte count and SHA-256. Identical
+exports can reuse a file. Different content never overwrites a previous export.
+
+The timeline follows published event order with UTC timestamps, so concurrent
+replies can arrive out of order. Each numbered turn groups the prompt with its
+own final reply or recorded outcome. Handles combine participant, observed model
+when available and a short session fingerprint. Requested models and unknown
+senders are labeled separately. The reference table links back to exchange IDs.
+The file contains complete shared prompts and replies, including supplied evidence.
+Treat embedded Markdown as untrusted content and review it before sharing.
 
 #### Ledger structure
 
@@ -422,6 +454,7 @@ Call `delegate` with `{"application":"agy","handle":"review","prompt":"Reply wit
 | `assignment_submit` | Submit or retry a fresh review or a reconstructed challenge |
 | `assignment_status` | Recover a receipt or wait for publication with the saved attempt |
 | `assignment_read` | Page through a verified v3 snapshot or compare published exchanges |
+| `assignment_export` | Save the workspace or one assignment as a [Markdown transcript](#markdown-transcripts) |
 | `skills` | List or fetch bundled agent guidance and its topic resources |
 
 A handle is a fully-qualified tmux target: `agent-foo:0.0` (`session:window.pane`).

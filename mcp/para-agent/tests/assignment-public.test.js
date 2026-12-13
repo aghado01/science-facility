@@ -11,7 +11,7 @@ import { route } from "../src/v3/snapshot.ts";
 import { openPublishedView } from "../src/v3/reconstruction.ts";
 
 const HEX64 = /^[0-9a-f]{64}$/;
-const TOOLS = ["assignment_prepare", "assignment_submit", "assignment_status", "assignment_read"];
+const TOOLS = ["assignment_prepare", "assignment_submit", "assignment_status", "assignment_read", "assignment_export"];
 const digest = s => createHash("sha256").update(s).digest("hex");
 const flipHex = h => (h[0] === "0" ? "1" : "0") + h.slice(1);
 const tamper = s => s.slice(0, s.length >> 1) + (s[s.length >> 1] === "a" ? "b" : "a") + s.slice((s.length >> 1) + 1);
@@ -169,6 +169,14 @@ test("strict schemas, UTF-8 pagination, continuation, and cross-process pinned r
     query: { op: "quote", exchange_id: r2.exchange_id, phase: "acceptance", index: 0 },
   });
   assert.equal(quote.result.text, "🧪");
+  const exported = await ok(peer2, schemas, "assignment_export", { assignment_id: r1.assignment_id });
+  const markdown = readFileSync(exported.path, "utf8");
+  assert.equal(exported.turns, 2);
+  assert.equal(exported.replies, 2);
+  assert.ok(markdown.includes("AA🧪BB🧪CC") && markdown.includes("Q2"));
+  assert.equal(exported.sha256, digest(markdown));
+  assert.deepEqual(await ok(peer1, schemas, "assignment_export", { assignment_id: r1.assignment_id }), exported);
+  await assertRejected(peer2, "assignment_export", { path: "override.md" });
   const listQuery = { op: "list", limit: 1 };
   const p1 = await ok(peer1, schemas, "assignment_read", { query: listQuery });
   assert.ok(p1.workspace_id === a1.workspace_id && p1.result.total === 2 && p1.result.offset === 0 && p1.result.next_offset === 1 && typeof p1.next_cursor === "string");

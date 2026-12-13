@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import type { infer as Infer } from "zod";
 import { type McpServer, z } from "./deps.ts";
 import { assignmentReadInput, readAssignment } from "./assignment-read.ts";
+import { exportWorkspaceTranscript } from "./transcript-export.ts";
 import type { Adapter, AttemptReference } from "./v3/protocol.ts";
 import { reviewRequest } from "./v3/review.ts";
 import { AssignmentService } from "./v3/service.ts";
@@ -42,6 +43,7 @@ const readOutput = z.object({
 // Only protocol diagnostics cross the boundary. Filesystem details, provider
 // output and request bytes do not belong in an error response.
 const messages = new Map<string, string>([
+  ["EXPORT_EXISTS", "The destination has been edited. Use the local exporter with a different output path."],
   ["ATTEMPT_UNAVAILABLE", "No matching published receipt. Acceptance is unknown. Keep the same attempt."],
   ["OWNER_BUSY", "Another writer is active. Check status or retry the same attempt and input."],
   ["IDEMPOTENCY_CONFLICT", "The attempt already names different input."],
@@ -133,4 +135,12 @@ export function registerAssignments(server: InstanceType<typeof McpServer>, work
     outputSchema: readOutput,
     annotations: { readOnlyHint: true },
   }, args => respond(() => readAssignment(root, args)));
+
+  server.registerTool("assignment_export", {
+    description: "Write a Markdown transcript of all published v3 exchanges or one assignment. Includes a timeline, speaker handles, prompts and final replies. Returns the local .md path and digest.",
+    inputSchema: z.object({ assignment_id: z.string().min(1).optional() }).strict(),
+    outputSchema: z.object({ path: z.string(), turns: z.number().int(), replies: z.number().int(),
+      bytes: z.number().int(), sha256: digest, snapshot_id: digest }).strict(),
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, ({ assignment_id }) => respond(() => exportWorkspaceTranscript(root, assignment_id)));
 }

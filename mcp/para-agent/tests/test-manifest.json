@@ -112,6 +112,11 @@
       "path": "assignment-public.test.js"
     },
     {
+      "id": "transcript-export",
+      "runner": "node-test",
+      "path": "transcript-export.test.js"
+    },
+    {
       "id": "conversation-gate",
       "runner": "node-test",
       "path": "conversation-gate.test.js"

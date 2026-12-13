@@ -3,6 +3,7 @@ import { sha256Utf8 } from "../schema-validation.js";
 import { WorkspaceTranscript } from "./assembler.ts";
 import { traceCitation, type TimedEntry } from "./citation-history.ts";
 import { compareExchanges, describeExchange } from "./comparison.ts";
+import { renderTranscript } from "./markdown.ts";
 import type { Address, Entry, LedgerRow } from "./records.ts";
 import { readPublished } from "./snapshot.ts";
 import { check } from "./validation.ts";
@@ -154,7 +155,9 @@ function build(rows: LedgerRow[], allowed?: readonly string[]) {
       default: throw Object.assign(new Error("Unknown query"), { code: "INVALID_QUERY" });
     }
   }
-  return Object.freeze({ workspace_id, ledger_id, snapshot_id, query });
+  // Use exactly the visible entries from this snapshot, including pending turns.
+  const transcript = (assignmentId?: string) => renderTranscript(timeline, snapshot_id, assignmentId);
+  return Object.freeze({ workspace_id, ledger_id, snapshot_id, query, transcript });
 }
 
 /** Trusted hosts grant workspace access or provide a fixed subset, never via query arguments. */
