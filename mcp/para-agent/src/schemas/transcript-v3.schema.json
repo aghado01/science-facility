@@ -1,0 +1,415 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:science-facility:para-agent:schema:transcript:3",
+  "title": "Para-agent v3 workspace ledger row",
+  "oneOf": [
+    { "$ref": "#/$defs/header" },
+    { "$ref": "#/$defs/acceptance" },
+    { "$ref": "#/$defs/terminal" },
+    { "$ref": "#/$defs/marker" }
+  ],
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^\\S(?:[\\s\\S]*\\S)?$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "safeInteger": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "positiveSafeInteger": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "terminalOutcome": { "enum": ["completed", "failed", "interrupted", "timeout"] },
+    "rawTraceRef": { "$ref": "urn:science-facility:para-agent:schema:transcript-exchange:2#/$defs/rawSourceReference" },
+    "assemblyRecord": {
+      "oneOf": [
+        { "$ref": "urn:science-facility:para-agent:schema:transcript-exchange:2#/$defs/thinkingRecord" },
+        { "$ref": "urn:science-facility:para-agent:schema:transcript-exchange:2#/$defs/toolCallRecord" },
+        { "$ref": "urn:science-facility:para-agent:schema:transcript-exchange:2#/$defs/toolResultRecord" },
+        { "$ref": "urn:science-facility:para-agent:schema:transcript-exchange:2#/$defs/responseRecord" }
+      ]
+    },
+    "endpoint": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["strength"],
+          "properties": {
+            "strength": { "const": "unknown" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["strength", "participant_id"],
+          "properties": {
+            "strength": { "enum": ["asserted", "host_bound"] },
+            "participant_id": { "$ref": "#/$defs/identifier" },
+            "session_id": { "$ref": "#/$defs/identifier" }
+          }
+        }
+      ]
+    },
+    "receiver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["participant_id", "session_id"],
+      "properties": {
+        "participant_id": { "$ref": "#/$defs/identifier" },
+        "session_id": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "collaboration_id",
+        "assignment_id",
+        "sender",
+        "receiver",
+        "application_id",
+        "profile_id",
+        "lane_id"
+      ],
+      "properties": {
+        "collaboration_id": { "$ref": "#/$defs/identifier" },
+        "assignment_id": { "$ref": "#/$defs/identifier" },
+        "sender": { "$ref": "#/$defs/endpoint" },
+        "receiver": { "$ref": "#/$defs/receiver" },
+        "application_id": { "$ref": "#/$defs/identifier" },
+        "profile_id": { "$ref": "#/$defs/identifier" },
+        "lane_id": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "selector": {
+      "oneOf": [
+        { "enum": ["prompt", "reply"] },
+        { "$ref": "#/$defs/safeInteger" }
+      ]
+    },
+    "address": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspace_id", "ledger_id", "exchange_id", "selector"],
+      "properties": {
+        "workspace_id": { "$ref": "#/$defs/identifier" },
+        "ledger_id": { "$ref": "#/$defs/identifier" },
+        "exchange_id": { "$ref": "#/$defs/identifier" },
+        "selector": { "$ref": "#/$defs/selector" }
+      }
+    },
+    "content": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "bytes", "sha256"],
+      "properties": {
+        "text": { "type": "string" },
+        "bytes": { "$ref": "#/$defs/safeInteger" },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "excerpt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "content"],
+      "properties": {
+        "start": { "$ref": "#/$defs/safeInteger" },
+        "end": { "$ref": "#/$defs/safeInteger" },
+        "content": { "$ref": "#/$defs/content" }
+      }
+    },
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relation", "target", "target_sha256"],
+      "properties": {
+        "relation": { "enum": ["answers", "cites", "challenges", "supersedes"] },
+        "target": { "$ref": "#/$defs/address" },
+        "target_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+        "excerpt": { "$ref": "#/$defs/excerpt" }
+      }
+    },
+    "continuation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": { "const": "fresh" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "predecessor_session_id"],
+          "properties": {
+            "mode": { "const": "reconstruction" },
+            "predecessor_session_id": { "$ref": "#/$defs/identifier" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "store_id", "conversation_id"],
+          "properties": {
+            "mode": { "const": "native_resume" },
+            "store_id": { "$ref": "#/$defs/identifier" },
+            "conversation_id": { "$ref": "#/$defs/identifier" }
+          }
+        }
+      ]
+    },
+    "authorization": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "principal_id"],
+          "properties": {
+            "kind": { "const": "host" },
+            "principal_id": { "$ref": "#/$defs/identifier" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "verifier_sha256"],
+          "properties": {
+            "kind": { "const": "capability" },
+            "verifier_sha256": { "$ref": "#/$defs/sha256" }
+          }
+        }
+      ]
+    },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key_sha256", "intent_version", "intent_sha256", "authorization"],
+      "properties": {
+        "key_sha256": { "$ref": "#/$defs/sha256" },
+        "intent_version": { "const": 1 },
+        "intent_sha256": { "$ref": "#/$defs/sha256" },
+        "authorization": { "$ref": "#/$defs/authorization" }
+      }
+    },
+    "basis": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "unknown" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "revision", "changes_sha256"],
+          "properties": {
+            "kind": { "enum": ["observed", "asserted"] },
+            "revision": { "$ref": "#/$defs/identifier" },
+            "changes_sha256": { "$ref": "#/$defs/sha256" }
+          }
+        }
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["before", "after", "tools"],
+      "properties": {
+        "before": { "$ref": "#/$defs/basis" },
+        "after": { "$ref": "#/$defs/basis" },
+        "tools": { "enum": ["observed", "unavailable"] }
+      }
+    },
+    "native": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["store_id", "conversation_id", "turn_id", "source"],
+      "properties": {
+        "store_id": { "$ref": "#/$defs/identifier" },
+        "conversation_id": { "$ref": "#/$defs/identifier" },
+        "turn_id": { "$ref": "#/$defs/identifier" },
+        "source": { "$ref": "#/$defs/rawTraceRef" }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "source": { "$ref": "#/$defs/rawTraceRef" }
+      }
+    },
+    "rawArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relative_ref", "bytes", "sha256", "frame_count"],
+      "properties": {
+        "relative_ref": { "$ref": "#/$defs/identifier" },
+        "bytes": { "$ref": "#/$defs/safeInteger" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "frame_count": { "$ref": "#/$defs/safeInteger" }
+      }
+    },
+    "omission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "detail"],
+      "properties": {
+        "code": { "$ref": "#/$defs/identifier" },
+        "detail": { "type": "string" }
+      }
+    },
+    "trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["complete", "omissions"],
+      "properties": {
+        "complete": { "type": "boolean" },
+        "raw": { "$ref": "#/$defs/rawArtifact" },
+        "omissions": { "type": "array", "items": { "$ref": "#/$defs/omission" } }
+      }
+    },
+    "report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selector", "sha256", "bytes", "media_type"],
+      "properties": {
+        "selector": { "const": "reply" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": { "$ref": "#/$defs/safeInteger" },
+        "media_type": { "enum": ["text/plain", "text/markdown"] }
+      }
+    },
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "schema_version",
+        "workspace_id",
+        "ledger_id",
+        "route_version",
+        "created_at"
+      ],
+      "properties": {
+        "record_type": { "const": "transcript_header" },
+        "schema_version": { "const": 3 },
+        "workspace_id": { "$ref": "#/$defs/identifier" },
+        "ledger_id": { "$ref": "#/$defs/identifier" },
+        "route_version": { "const": 1 },
+        "created_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "schema_version",
+        "ledger_id",
+        "exchange_id",
+        "accepted_at",
+        "binding",
+        "operation",
+        "retry",
+        "writer_generation",
+        "continuation",
+        "prompt",
+        "citations",
+        "inputs",
+        "report",
+        "deadline_ms"
+      ],
+      "properties": {
+        "record_type": { "const": "exchange_acceptance" },
+        "schema_version": { "const": 3 },
+        "ledger_id": { "$ref": "#/$defs/identifier" },
+        "exchange_id": { "$ref": "#/$defs/identifier" },
+        "accepted_at": { "$ref": "#/$defs/timestamp" },
+        "binding": { "$ref": "#/$defs/binding" },
+        "operation": { "enum": ["submit", "continue"] },
+        "retry": { "$ref": "#/$defs/retry" },
+        "writer_generation": { "$ref": "#/$defs/identifier" },
+        "native_lease_generation": { "$ref": "#/$defs/identifier" },
+        "continuation": { "$ref": "#/$defs/continuation" },
+        "requested_model": { "$ref": "#/$defs/identifier" },
+        "prompt": { "$ref": "#/$defs/content" },
+        "citations": { "type": "array", "items": { "$ref": "#/$defs/citation" } },
+        "inputs": { "type": "array", "items": { "$ref": "#/$defs/content" } },
+        "report": { "enum": ["none", "terminal_answer"] },
+        "deadline_ms": { "oneOf": [{ "$ref": "#/$defs/positiveSafeInteger" }, { "type": "null" }] }
+      }
+    },
+    "terminal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "schema_version",
+        "ledger_id",
+        "exchange_id",
+        "acceptance_sha256",
+        "binding",
+        "exchange_index",
+        "exchange_end",
+        "status",
+        "execution_generation",
+        "native_stop_confirmed",
+        "session_relation",
+        "evidence",
+        "delivery",
+        "trace",
+        "records",
+        "report",
+        "claims"
+      ],
+      "properties": {
+        "record_type": { "const": "exchange" },
+        "schema_version": { "const": 3 },
+        "ledger_id": { "$ref": "#/$defs/identifier" },
+        "exchange_id": { "$ref": "#/$defs/identifier" },
+        "acceptance_sha256": { "$ref": "#/$defs/sha256" },
+        "binding": { "$ref": "#/$defs/binding" },
+        "exchange_index": { "$ref": "#/$defs/safeInteger" },
+        "exchange_end": { "$ref": "#/$defs/timestamp" },
+        "status": { "$ref": "#/$defs/terminalOutcome" },
+        "execution_generation": { "oneOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }] },
+        "native_stop_confirmed": { "type": "boolean" },
+        "session_relation": { "enum": ["fresh", "reconstruction", "resume_observed", "unverified"] },
+        "native": { "$ref": "#/$defs/native" },
+        "model": { "$ref": "#/$defs/model" },
+        "evidence": { "$ref": "#/$defs/evidence" },
+        "delivery": { "$ref": "urn:science-facility:para-agent:schema:transcript-exchange:2#/$defs/deliveryState" },
+        "trace": { "$ref": "#/$defs/trace" },
+        "records": { "type": "array", "items": { "$ref": "#/$defs/assemblyRecord" } },
+        "report": { "oneOf": [{ "$ref": "#/$defs/report" }, { "type": "null" }] },
+        "claims": { "type": "array", "items": { "$ref": "#/$defs/citation" } },
+        "failure_code": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "marker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "schema_version",
+        "ledger_id",
+        "exchange_id",
+        "terminal_sha256",
+        "status",
+        "recovered"
+      ],
+      "properties": {
+        "record_type": { "const": "exchange_terminal" },
+        "schema_version": { "const": 3 },
+        "ledger_id": { "$ref": "#/$defs/identifier" },
+        "exchange_id": { "$ref": "#/$defs/identifier" },
+        "terminal_sha256": { "$ref": "#/$defs/sha256" },
+        "status": { "$ref": "#/$defs/terminalOutcome" },
+        "recovered": { "type": "boolean" }
+      }
+    }
+  }
+}

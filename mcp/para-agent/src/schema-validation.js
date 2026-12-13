@@ -215,7 +215,7 @@ function schemaErrors(validate) {
   }));
 }
 
-function assertSchema(validate, value, kind) {
+export function assertSchema(validate, value, kind) {
   if (!validate(value)) {
     throw new PersistedValidationError(
       `${kind.toUpperCase()}_SCHEMA_INVALID`,
@@ -368,6 +368,31 @@ export function assertExchange(exchange, header = undefined) {
     throw new PersistedValidationError("EXCHANGE_PROMPT_DIGEST", "ingress prompt digest does not match exact UTF-8 content");
   }
 
+  assertExchangeEvidence(exchange, started, ended, exchange.records.slice(1));
+
+  if (exchange.trace.raw) {
+    const raw = exchange.trace.raw;
+    if (raw.frame_count !== undefined && raw.malformed_frame_count !== undefined
+      && raw.malformed_frame_count > raw.frame_count) {
+      throw new PersistedValidationError(
+        "EXCHANGE_TRACE_FRAME_COUNTS",
+        "malformed frame count cannot exceed total frame count",
+      );
+    }
+    if (raw.adapter.id !== exchange.adapter.id || raw.adapter.version !== exchange.adapter.version) {
+      throw new PersistedValidationError("EXCHANGE_TRACE_ADAPTER_MISMATCH", "raw trace adapter does not match the exchange adapter");
+    }
+    if (exchange.application && raw.application_id && raw.application_id !== exchange.application.id) {
+      throw new PersistedValidationError("EXCHANGE_TRACE_APPLICATION_MISMATCH", "raw trace application does not match observed application");
+    }
+  }
+
+  return exchange;
+}
+
+// v2 embeds an ingress record. v3 keeps it on the acceptance. Only receiver
+// records have raw source coordinates, regardless of the ledger dialect.
+export function assertExchangeEvidence(exchange, started, ended, receiverRecords) {
   const recordIds = new Set();
   let lastObserved = started;
   for (const record of exchange.records) {
@@ -445,30 +470,11 @@ export function assertExchange(exchange, header = undefined) {
   for (const [side, binding] of Object.entries(exchange.native ?? {})) {
     if (binding.source) nativeSources.push([binding.source, `${side} native binding`]);
   }
-  for (const record of exchange.records.slice(1)) nativeSources.push([record.source, `record ${record.record_id}`]);
+  for (const record of receiverRecords) nativeSources.push([record.source, `record ${record.record_id}`]);
   if (nativeSources.length > 0 && !traceRef) {
     throw new PersistedValidationError("EXCHANGE_NATIVE_WITHOUT_TRACE", "receiver-native claims require a raw trace descriptor");
   }
   for (const [source, label] of nativeSources) assertSourceMatchesTrace(source, exchange.trace.raw, label);
-
-  if (exchange.trace.raw) {
-    const raw = exchange.trace.raw;
-    if (raw.frame_count !== undefined && raw.malformed_frame_count !== undefined
-      && raw.malformed_frame_count > raw.frame_count) {
-      throw new PersistedValidationError(
-        "EXCHANGE_TRACE_FRAME_COUNTS",
-        "malformed frame count cannot exceed total frame count",
-      );
-    }
-    if (raw.adapter.id !== exchange.adapter.id || raw.adapter.version !== exchange.adapter.version) {
-      throw new PersistedValidationError("EXCHANGE_TRACE_ADAPTER_MISMATCH", "raw trace adapter does not match the exchange adapter");
-    }
-    if (exchange.application && raw.application_id && raw.application_id !== exchange.application.id) {
-      throw new PersistedValidationError("EXCHANGE_TRACE_APPLICATION_MISMATCH", "raw trace application does not match observed application");
-    }
-  }
-
-  return exchange;
 }
 
 export function assertAcceptanceWalRow(row) {

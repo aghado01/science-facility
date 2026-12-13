@@ -149,6 +149,7 @@ export class ConversationGate {
         if (current?.token === token) this.#active.delete(key);
         return true;
       },
+      /** @param {string} [reason] @param {string} [observedAt] */
       quarantine: (reason = "native stop is unconfirmed", observedAt = undefined) => {
         if (!settled) {
           settled = true;

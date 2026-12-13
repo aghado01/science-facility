@@ -1,0 +1,302 @@
+[
+  {
+    "record_type": "transcript_header",
+    "schema_version": 3,
+    "workspace_id": "workspace-demo",
+    "ledger_id": "ledger-demo",
+    "route_version": 1,
+    "created_at": "2026-12-13T00:00:00.000Z"
+  },
+  {
+    "record_type": "exchange_acceptance",
+    "schema_version": 3,
+    "ledger_id": "ledger-demo",
+    "exchange_id": "X1",
+    "accepted_at": "2026-12-13T00:00:01.000Z",
+    "binding": {
+      "collaboration_id": "study",
+      "assignment_id": "review",
+      "sender": {
+        "strength": "host_bound",
+        "participant_id": "A",
+        "session_id": "session-A"
+      },
+      "receiver": {
+        "participant_id": "B",
+        "session_id": "session-B"
+      },
+      "application_id": "fixture",
+      "profile_id": "packet",
+      "lane_id": "lane-B"
+    },
+    "operation": "submit",
+    "continuation": {
+      "mode": "fresh"
+    },
+    "prompt": {
+      "text": "🧪 Check finding 11. Is the caller reachable?",
+      "bytes": 47,
+      "sha256": "de133bb965ac91a5b05e8534df455e37e105f692f8d94eefa6be2def7c957144"
+    },
+    "citations": [],
+    "inputs": [],
+    "report": "terminal_answer",
+    "deadline_ms": null,
+    "retry": {
+      "key_sha256": "19f1064b619d49d35392eac7261cd7266c720671fc594f4b226f32bf0bee74ba",
+      "intent_version": 1,
+      "intent_sha256": "08a873ac0f525651b2ba3f0e98027e3ecfc7c4e4a7f22e298741df6999d730cc",
+      "authorization": {
+        "kind": "host",
+        "principal_id": "principal-A"
+      }
+    },
+    "writer_generation": "writer-1"
+  },
+  {
+    "record_type": "exchange_acceptance",
+    "schema_version": 3,
+    "ledger_id": "ledger-demo",
+    "exchange_id": "X2",
+    "accepted_at": "2026-12-13T00:00:02.000Z",
+    "binding": {
+      "collaboration_id": "study",
+      "assignment_id": "review",
+      "sender": {
+        "strength": "host_bound",
+        "participant_id": "B",
+        "session_id": "session-B"
+      },
+      "receiver": {
+        "participant_id": "C",
+        "session_id": "session-C"
+      },
+      "application_id": "fixture",
+      "profile_id": "packet",
+      "lane_id": "lane-C"
+    },
+    "operation": "continue",
+    "continuation": {
+      "mode": "fresh"
+    },
+    "prompt": {
+      "text": "What does the supplied graph say?",
+      "bytes": 33,
+      "sha256": "05a88da6a9ada9a1f7a22693c51549e6d0ada4271e452975cec8451c0d71fa9f"
+    },
+    "citations": [
+      {
+        "relation": "cites",
+        "target": {
+          "workspace_id": "workspace-demo",
+          "ledger_id": "ledger-demo",
+          "exchange_id": "X1",
+          "selector": "prompt"
+        },
+        "target_sha256": "de133bb965ac91a5b05e8534df455e37e105f692f8d94eefa6be2def7c957144",
+        "excerpt": {
+          "start": 11,
+          "end": 21,
+          "content": {
+            "text": "finding 11",
+            "bytes": 10,
+            "sha256": "832e9d8362755be4d8dc2d8ac5d581b449616c9e5513f43f39bd71c007917e6f"
+          }
+        }
+      }
+    ],
+    "inputs": [],
+    "report": "terminal_answer",
+    "deadline_ms": null,
+    "retry": {
+      "key_sha256": "6fc63565247226593c49a36e9da488e6e1c33a9a1fcd8a76f55573483136b880",
+      "intent_version": 1,
+      "intent_sha256": "6d54b479ca0fcdf2508754d85fd8ae554a7e8b1a3996549355cbac89da9b2994",
+      "authorization": {
+        "kind": "host",
+        "principal_id": "principal-B"
+      }
+    },
+    "writer_generation": "writer-1"
+  },
+  {
+    "exchange_end": "2026-12-13T00:00:05.000Z",
+    "status": "completed",
+    "execution_generation": "process-C",
+    "native_stop_confirmed": true,
+    "session_relation": "fresh",
+    "native": {
+      "store_id": "app-demo",
+      "conversation_id": "history-C",
+      "turn_id": "turn-2",
+      "source": {
+        "kind": "receiver_native",
+        "trace_ref": "traces/ledger-demo/X2.trace",
+        "frame_index": 0
+      }
+    },
+    "model": {
+      "id": "fixture-model",
+      "source": {
+        "kind": "receiver_native",
+        "trace_ref": "traces/ledger-demo/X2.trace",
+        "frame_index": 0
+      }
+    },
+    "evidence": {
+      "before": {
+        "kind": "unknown"
+      },
+      "after": {
+        "kind": "unknown"
+      },
+      "tools": "unavailable"
+    },
+    "delivery": {
+      "events": [
+        {
+          "stage": "adapter_emitted",
+          "observed_at": "2026-12-13T00:00:03.000Z",
+          "evidence": {
+            "kind": "adapter_receipt",
+            "ref": "write-X2"
+          }
+        },
+        {
+          "stage": "receiver_observed",
+          "observed_at": "2026-12-13T00:00:04.000Z",
+          "evidence": {
+            "kind": "native_event",
+            "ref": "turn-2"
+          }
+        }
+      ]
+    },
+    "trace": {
+      "complete": true,
+      "raw": {
+        "relative_ref": "traces/ledger-demo/X2.trace",
+        "bytes": 83,
+        "sha256": "21cd76e2907bb6cc11a764c2a0efc4026dd718b8fb0994f883228b6f239eea35",
+        "frame_count": 1
+      },
+      "omissions": []
+    },
+    "records": [
+      {
+        "_type": "response",
+        "record_id": "reply-C",
+        "observed_at": "2026-12-13T00:00:04.000Z",
+        "source": {
+          "kind": "receiver_native",
+          "trace_ref": "traces/ledger-demo/X2.trace",
+          "frame_index": 0
+        },
+        "phase": "final",
+        "text": "No path to the caller in r2.",
+        "content_sha256": "6ed9e4b31e713eb56641b0fe09f63436b017e513127bf6bc18ab52c916e16d16"
+      }
+    ],
+    "report": {
+      "selector": "reply",
+      "sha256": "6ed9e4b31e713eb56641b0fe09f63436b017e513127bf6bc18ab52c916e16d16",
+      "bytes": 28,
+      "media_type": "text/plain"
+    },
+    "claims": [],
+    "record_type": "exchange",
+    "schema_version": 3,
+    "ledger_id": "ledger-demo",
+    "exchange_id": "X2",
+    "binding": {
+      "collaboration_id": "study",
+      "assignment_id": "review",
+      "sender": {
+        "strength": "host_bound",
+        "participant_id": "B",
+        "session_id": "session-B"
+      },
+      "receiver": {
+        "participant_id": "C",
+        "session_id": "session-C"
+      },
+      "application_id": "fixture",
+      "profile_id": "packet",
+      "lane_id": "lane-C"
+    },
+    "acceptance_sha256": "8d669a114d855d5f6bfda0b2555d46bca5fb130655aede0862caf108cc790553",
+    "exchange_index": 0
+  },
+  {
+    "record_type": "exchange_terminal",
+    "schema_version": 3,
+    "ledger_id": "ledger-demo",
+    "exchange_id": "X2",
+    "terminal_sha256": "67bbd483156f8d1edae2ffb8643473d522460c18e5c7f57fe822e7815d5423ad",
+    "status": "completed",
+    "recovered": false
+  },
+  {
+    "exchange_end": "2026-12-13T00:00:06.000Z",
+    "status": "interrupted",
+    "failure_code": "WRITER_INTERRUPTED",
+    "execution_generation": null,
+    "native_stop_confirmed": false,
+    "session_relation": "unverified",
+    "evidence": {
+      "before": {
+        "kind": "unknown"
+      },
+      "after": {
+        "kind": "unknown"
+      },
+      "tools": "unavailable"
+    },
+    "delivery": {
+      "events": []
+    },
+    "trace": {
+      "complete": false,
+      "omissions": [
+        {
+          "code": "TRACE_UNAVAILABLE",
+          "detail": "Supply of the outer prompt was not observed."
+        }
+      ]
+    },
+    "records": [],
+    "report": null,
+    "claims": [],
+    "record_type": "exchange",
+    "schema_version": 3,
+    "ledger_id": "ledger-demo",
+    "exchange_id": "X1",
+    "binding": {
+      "collaboration_id": "study",
+      "assignment_id": "review",
+      "sender": {
+        "strength": "host_bound",
+        "participant_id": "A",
+        "session_id": "session-A"
+      },
+      "receiver": {
+        "participant_id": "B",
+        "session_id": "session-B"
+      },
+      "application_id": "fixture",
+      "profile_id": "packet",
+      "lane_id": "lane-B"
+    },
+    "acceptance_sha256": "3d1e06da97fb338f31697f9e4991b0e39c114b2a5487a519c1c0153659b381af",
+    "exchange_index": 1
+  },
+  {
+    "record_type": "exchange_terminal",
+    "schema_version": 3,
+    "ledger_id": "ledger-demo",
+    "exchange_id": "X1",
+    "terminal_sha256": "b3be9b958ee8da6d8da7bb0802518e4e7c365792c1e028bbaea11e70b88c3d73",
+    "status": "interrupted",
+    "recovered": false
+  }
+]

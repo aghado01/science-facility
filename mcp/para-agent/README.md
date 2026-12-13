@@ -40,6 +40,32 @@ These are separate evidence systems. `send`, `read`, `wait`, `run`, and `exec` r
 
 The frozen boundary is [MEDIATED-EXCHANGE-CONTRACT.md](contract/MEDIATED-EXCHANGE-CONTRACT.md). The bundled [primary-agent skill](skills/primary/SKILL.md) teaches the public operations, but it is a downstream guidance projection: live MCP schemas and the frozen contract remain authoritative.
 
+### Workspace transcript v3 experiment
+
+The [v3 registry](src/schemas/transcript-v3.schema.json) and [assembler](src/v3/assembler.ts)
+support a single writer in memory. The live MCP still writes v2. The v3 example
+does not dispatch a client, authenticate a retry or recover a crashed process.
+
+The [three-participant fixture](tests/fixtures/transcript-v3/interleaved.json) starts
+with A asking B a question. B cites that pending question when asking C. C's answer
+commits first. The outer exchange ends interrupted. Both prompts remain addressable,
+and only C has a final answer. Run the example and its negative cases from this directory
+with `pwsh -NoProfile -File ./tests/run.ps1 -Suite transcript-v3`.
+
+- `WorkspaceTranscript.replay(rows)` validates a published prefix in order. The header
+  identifies the workspace and ledger. An acceptance records both endpoints, the
+  assignment and the exact prompt. Each terminal and marker publish together.
+  Replay preserves outstanding acceptances. It never launches or repairs anything.
+- `summary(exchangeId)` exposes binding strength, session observations, claim references
+  and coverage without prompt bodies or recovery proofs. `read(address, options)` selects
+  the prompt at step 0, an original receiver step numbered from 1, or the final
+  `reply`. Addresses carry `workspace_id`, `ledger_id`, `exchange_id` and `selector`.
+  Use `sha256` to check the whole payload, and `offset` and `maxBytes` for UTF-8 pages.
+- Text and excerpt digests cover exact UTF-8 bytes. Excerpt ranges are half-open.
+  Acceptance and terminal record digests use [semantic JSON v1](src/client-integration/semantic-json.js).
+  The retry intent and credential verifier are supplied metadata in this increment.
+  Keep `rows()` for trusted snapshot export. It includes the full records.
+
 ## Install
 
 From the para-agent directory, run the following with PowerShell 7 and `tar` available.

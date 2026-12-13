@@ -72,6 +72,11 @@
       "path": "transcript-store.test.js"
     },
     {
+      "id": "transcript-v3",
+      "runner": "node-test",
+      "path": "transcript-v3.test.js"
+    },
+    {
       "id": "conversation-gate",
       "runner": "node-test",
       "path": "conversation-gate.test.js"
