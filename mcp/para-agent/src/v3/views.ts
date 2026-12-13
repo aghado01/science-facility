@@ -73,7 +73,7 @@ export function projectEntry(entry: Entry) {
     accepted_at: acceptance.accepted_at,
     exchange_end: terminal ? terminal.exchange_end : null,
     binding: structuredClone(acceptance.binding),
-    status: terminal ? terminal.status : "pending",
+    status: terminal ? terminal.status : "pending" as const,
     prompt_sha256: acceptance.prompt.sha256,
     reply_sha256: reply ? reply.sha256 : null,
     exchange_index: terminal ? terminal.exchange_index : null,

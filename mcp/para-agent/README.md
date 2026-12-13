@@ -43,8 +43,9 @@ The frozen boundary is [MEDIATED-EXCHANGE-CONTRACT.md](contract/MEDIATED-EXCHANG
 ### Workspace transcript v3 experiment
 
 The [v3 registry](src/schemas/transcript-v3.schema.json) and [assembler](src/v3/assembler.ts)
-support a single writer in memory. The live MCP still writes v2. The v3 example
-does not dispatch a client, authenticate a retry or recover a crashed process.
+now back an internal [assignment service](src/v3/service.ts) with durable acceptance,
+independent waits and crash recovery. The public MCP still writes v2. The v3 process
+tests use disposable stdio servers and a counting adapter. No model account is needed.
 
 The [three-participant fixture](tests/fixtures/transcript-v3/interleaved.json) starts
 with A asking B a question. B cites that pending question when asking C. C's answer
@@ -63,8 +64,45 @@ with `pwsh -NoProfile -File ./tests/run.ps1 -Suite transcript-v3`.
   Use `sha256` to check the whole payload, and `offset` and `maxBytes` for UTF-8 pages.
 - Text and excerpt digests cover exact UTF-8 bytes. Excerpt ranges are half-open.
   Acceptance and terminal record digests use [semantic JSON v1](src/client-integration/semantic-json.js).
-  The retry intent and credential verifier are supplied metadata in this increment.
   Keep `rows()` for trusted snapshot export. It includes the full records.
+
+#### Admission and recovery
+
+Use the [internal protocol](src/v3/protocol.ts) from a trusted host. For an unbound caller,
+obtain a random key and independent secret with `prepareCapability()` **before** submission.
+Retain both across reconnects. A principal or host-bound identity must come from a verified
+host registration. Do not expose those fields as caller-controlled MCP arguments.
+
+- `submit(request, signal?)` returns the accepted IDs and current status. Keep the key,
+  credential and exact intent unchanged when retrying. A changed intent conflicts after
+  authorization. Changing the key starts a new attempt. A fresh submission creates an
+  assignment. A continuation names an existing assignment. Native resume remains disabled.
+- `inspect(id, credential)` and `wait(id, credential, waitMs, signal?)` read published state.
+  A wait timeout returns the latest receipt. Aborting a wait or a submission RPC detaches
+  the waiter. Only owner-local `cancel(id, credential)` or the execution deadline requests
+  adapter cancellation. If stop remains unconfirmed, the lane stays quarantined.
+- One writer owns preflight, dispatch and finalization across concurrent lanes. It releases
+  at idle, even if the host stays open. A peer can read pending prompts and recover an
+  authorized retry while the writer runs. `OWNER_BUSY` means acceptance is unknown.
+  Retry with the same credentials. There is no forwarding or background daemon.
+
+The [store](src/v3/store.ts) keeps one ordered `.para-agent/v3/ledger.jsonl` per canonical
+local workspace. The synced acceptance is the only admission record. A transaction on
+`writer.sqlite` uses Node's built-in SQLite solely for local process exclusion. The database
+contains no transcript or retry table. Never delete a live lock file. The
+[reader](src/v3/snapshot.ts) verifies the prefix named by an atomically replaced
+`published.json`. It never repairs the journal. Keep the directory together. Copied or
+relocated ledgers fail the workspace identity check.
+
+On takeover the writer validates the journal, repairs a missing terminal marker and
+interrupts remaining pending work. No automatic replay occurs. A crash can leave zero
+launches or one launch whose outcome is unknown. A torn row or changed published prefix
+blocks further writes. This design targets small local transcripts and process exits.
+It replays the journal on open and makes no guarantee about power loss or network filesystems.
+
+Run `pwsh -NoProfile -File ./tests/run.ps1 -Suite assignment-service` for lifecycle tests
+and `pwsh -NoProfile -File ./tests/run.ps1 -Suite assignment-process` for dropped responses,
+live handoff and two competing successors at three crash boundaries.
 
 ## Install
 

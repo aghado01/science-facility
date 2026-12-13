@@ -77,6 +77,16 @@
       "path": "transcript-v3.test.js"
     },
     {
+      "id": "assignment-service",
+      "runner": "node-test",
+      "path": "assignment-service.test.js"
+    },
+    {
+      "id": "assignment-process",
+      "runner": "node-test",
+      "path": "assignment-process.test.js"
+    },
+    {
       "id": "conversation-gate",
       "runner": "node-test",
       "path": "conversation-gate.test.js"

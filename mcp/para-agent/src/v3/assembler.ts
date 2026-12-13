@@ -4,7 +4,7 @@ import type { Acceptance, Address, Entry, Header, LedgerRow, Marker, Terminal } 
 import { assertAcceptance, assertCitations, assertMarker, assertRow, assertTerminal, check } from "./validation.ts";
 import { projectEntry, readContribution, type ReadContributionOptions } from "./views.ts";
 
-type Observation = Omit<Terminal, "record_type" | "schema_version" | "ledger_id" | "exchange_id" |
+export type Observation = Omit<Terminal, "record_type" | "schema_version" | "ledger_id" | "exchange_id" |
   "acceptance_sha256" | "binding" | "exchange_index">;
 type Lease = ReturnType<ConversationGate["acquire"]>;
 
@@ -27,7 +27,7 @@ export class WorkspaceTranscript {
   readonly #participants = new Map<string, string>();
   readonly #native = new Map<string, string>();
   readonly #assignments = new Map<string, string>();
-  readonly #keys = new Set<string>();
+  readonly #keys = new Map<string, string>();
   #nextIndex = 0;
 
   constructor(header: Header) {
@@ -102,7 +102,7 @@ export class WorkspaceTranscript {
       for (const [history, owner] of owners) this.#participants.set(history, owner);
       this.#sessions.set(session, lane_id);
       this.#lanes.set(lane_id, laneBinding);
-      this.#keys.add(key);
+      this.#keys.set(key, id);
       this.#leases.set(id, lease);
     } catch (error) {
       lease.release();
@@ -110,7 +110,7 @@ export class WorkspaceTranscript {
     }
   }
 
-  commit(id: string, observation: Observation) {
+  commit(id: string, observation: Observation, { recovered = false } = {}) {
     const a = this.#entries.get(id)?.acceptance;
     check(a, "UNKNOWN_EXCHANGE", "A terminal requires an acceptance");
     const terminal: Terminal = {
@@ -120,7 +120,7 @@ export class WorkspaceTranscript {
     };
     const marker: Marker = {
       record_type: "exchange_terminal", schema_version: 3, ledger_id: a.ledger_id, exchange_id: id,
-      terminal_sha256: semanticSha256(terminal), status: terminal.status, recovered: false,
+      terminal_sha256: semanticSha256(terminal), status: terminal.status, recovered,
     };
     assertRow(terminal);
     assertRow(marker);
@@ -155,6 +155,18 @@ export class WorkspaceTranscript {
 
   rows() { return structuredClone(this.#rows); }
 
+  // The retry index is rebuilt from acceptances, never a second authority.
+  findAttempt(operation: Acceptance["operation"], digest: string) {
+    return this.#keys.get(JSON.stringify([operation, digest]));
+  }
+
+  authority(id: string) {
+    const a = this.#entries.get(id)?.acceptance;
+    return a && { workspace_id: this.#header.workspace_id, operation: a.operation, retry: structuredClone(a.retry) };
+  }
+
+  hasAssignment(id: string) { return this.#assignments.has(id); }
+
   summary(id: string) {
     const entry = this.#entries.get(id);
     return entry ? projectEntry(entry) : null;
@@ -164,3 +176,13 @@ export class WorkspaceTranscript {
     return readContribution(this.#header, this.#entries, address, options);
   }
 }
+
+/** Bound read methods only. Never hand a caller the writer's mutable assembler. */
+export function reader(ledger: WorkspaceTranscript) {
+  return Object.freeze({
+    summary: ledger.summary.bind(ledger), read: ledger.read.bind(ledger), rows: ledger.rows.bind(ledger),
+    findAttempt: ledger.findAttempt.bind(ledger), authority: ledger.authority.bind(ledger),
+  });
+}
+
+export type LedgerReader = ReturnType<typeof reader>;
