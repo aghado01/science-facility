@@ -193,7 +193,13 @@ export const server = new McpServer({ name: "para-agent", version: "0.1.0" });
 if (process.env.PARA_ASSIGNMENT_CLAUDE) {
   const { registerAssignments } = await import("./assignment-tools.ts");
   const { deferredClaudeProfile } = await import("./v3/claude-profile.ts");
-  registerAssignments(server, WORKSPACE_ROOT, deferredClaudeProfile(WORKSPACE_ROOT, process.env.PARA_ASSIGNMENT_CLAUDE));
+  const { deferredAgyProfile } = await import("./v3/agy-profile.ts");
+  const agy = process.env.PARA_ASSIGNMENT_AGY;
+  registerAssignments(server, WORKSPACE_ROOT, deferredClaudeProfile(WORKSPACE_ROOT, process.env.PARA_ASSIGNMENT_CLAUDE), {
+    ...(agy && { agy: deferredAgyProfile(WORKSPACE_ROOT, agy) }),
+    sender: process.env.PARA_ASSIGNMENT_SENDER,
+    allowClaudeResume: process.env.PARA_ASSIGNMENT_RESUME === "claude",
+  });
 }
 
 // ---------------------------------------------------------------------------

@@ -89,6 +89,11 @@ export function assertTerminal(a: Acceptance, row: Terminal, index: number) {
   check(status === "completed" ? native && row.execution_generation && !failure_code : failure_code,
     "TERMINAL_OUTCOME_INVALID", "Completion needs native evidence and execution, other outcomes need a failure code");
   assertExchangeEvidence({ ...row, native: native ? { receiver: native } : {} }, start, end, row.records);
+  if (row.usage) {
+    check(native && isDeepStrictEqual(row.usage.source, native.source) &&
+      row.binding.application_id === (row.usage.scope === "agy_result" ? "agy" : "claude"),
+      "USAGE_SOURCE_INVALID", "Usage must refer to the provider's result frame");
+  }
   const final = row.records.at(-1);
   const required = status === "completed" && a.report === "terminal_answer";
   check(required ? report && final?._type === "response" &&

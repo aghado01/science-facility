@@ -67,16 +67,18 @@ async function waitForAdmission(promise: Promise<Receipt>, signal?: AbortSignal)
   }
 }
 
+type AdapterChoice = Adapter | ((application: string) => Adapter);
+
 export class AssignmentService {
   #root: string;
-  #adapter: Adapter;
+  #adapter: AdapterChoice;
   #hooks: ServiceHooks | undefined;
   #writer: WorkspaceWriter | null = null;
   #inflight = new Map<string, Inflight>();
   #active = new Map<string, ActiveJob>();
   #commitErrors = new Map<string, Error>();
 
-  constructor(root: string, adapter: Adapter, hooks?: ServiceHooks) {
+  constructor(root: string, adapter: AdapterChoice, hooks?: ServiceHooks) {
     this.#root = realpathSync.native(root);
     this.#adapter = adapter;
     this.#hooks = hooks;
@@ -226,28 +228,29 @@ export class AssignmentService {
   }
 
   async #admit(p: Prepared, writer: WorkspaceWriter): Promise<Receipt> {
-    check(p.intent.continuation.mode !== "native_resume" || this.#adapter.reserveNative,
+    const adapter = typeof this.#adapter === "function" ? this.#adapter(p.intent.binding.application_id) : this.#adapter;
+    check(p.intent.continuation.mode !== "native_resume" || adapter.reserveNative,
       "UNSUPPORTED_RESUME", "This profile does not establish exclusive native continuity");
-    await this.#adapter.ready(structuredClone(p.intent));
+    await adapter.ready(structuredClone(p.intent));
     const existing = lookup(writer.ledger, p);
     if (existing) return existing;
     const acceptance = makeAcceptance(p, writer.header, writer.generation);
-    if (this.#adapter.reserveNative) {
-      this.#adapter.reserveNative(structuredClone(acceptance), writer.ledger);
+    if (adapter.reserveNative) {
+      adapter.reserveNative(structuredClone(acceptance), writer.ledger);
       acceptance.native_lease_generation = writer.generation;
     }
     writer.accept(acceptance);
     const rec = receipt(writer.ledger, acceptance.exchange_id);
-    this.#startJob(writer, acceptance);
+    this.#startJob(writer, acceptance, adapter);
     return rec;
   }
 
-  #startJob(writer: WorkspaceWriter, acceptance: Acceptance): void {
+  #startJob(writer: WorkspaceWriter, acceptance: Acceptance, adapter: Adapter): void {
     const job: ActiveJob = {
       controller: new AbortController(), abortReason: null, cancel: () => false, waiters: new Set(),
     };
     this.#active.set(acceptance.exchange_id, job);
-    void this.#runJob(writer, acceptance, job).catch(() => {
+    void this.#runJob(writer, acceptance, job, adapter).catch(() => {
       // Closing an idle writer can still fail after the durable outcome was delivered.
       // Never attach this late error to another writer's receipts.
       process.emitWarning("Assignment writer cleanup failed");
@@ -267,7 +270,7 @@ export class AssignmentService {
     for (const wake of job.waiters) wake(result);
   }
 
-  async #runJob(writer: WorkspaceWriter, acceptance: Acceptance, job: ActiveJob): Promise<void> {
+  async #runJob(writer: WorkspaceWriter, acceptance: Acceptance, job: ActiveJob, adapter: Adapter): Promise<void> {
     let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
     let graceTimer: ReturnType<typeof setTimeout> | null = null;
     const grace = Promise.withResolvers<Observation>();
@@ -291,7 +294,7 @@ export class AssignmentService {
     try {
       const execute = async (): Promise<Observation> => {
         try {
-          return await this.#adapter.run(structuredClone(acceptance), job.controller.signal);
+          return await adapter.run(structuredClone(acceptance), job.controller.signal);
         } catch {
           if (job.abortReason === "timeout") return failure(acceptance, "EXECUTION_TIMEOUT", "timeout");
           if (job.abortReason === "cancel") return failure(acceptance, "CANCELLED", "interrupted");

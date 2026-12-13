@@ -150,6 +150,7 @@
           "required": ["mode", "store_id", "conversation_id"],
           "properties": {
             "mode": { "const": "native_resume" },
+            "expected_head": { "$ref": "#/$defs/identifier" },
             "store_id": { "$ref": "#/$defs/identifier" },
             "conversation_id": { "$ref": "#/$defs/identifier" }
           }
@@ -239,6 +240,18 @@
       "properties": {
         "id": { "$ref": "#/$defs/identifier" },
         "source": { "$ref": "#/$defs/rawTraceRef" }
+      }
+    },
+    "usage": {
+      "type": "object", "additionalProperties": false, "required": ["scope", "source", "tokens"],
+      "properties": {
+        "scope": { "enum": ["claude_model_since_last_result", "agy_result"] },
+        "source": { "$ref": "#/$defs/rawTraceRef" },
+        "tokens": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "enum": ["input", "output", "thinking", "cache_read", "cache_creation", "total"] },
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+        }
       }
     },
     "rawArtifact": {
@@ -380,6 +393,7 @@
         "session_relation": { "enum": ["fresh", "reconstruction", "resume_observed", "unverified"] },
         "native": { "$ref": "#/$defs/native" },
         "model": { "$ref": "#/$defs/model" },
+        "usage": { "$ref": "#/$defs/usage" },
         "evidence": { "$ref": "#/$defs/evidence" },
         "delivery": { "$ref": "urn:science-facility:para-agent:schema:transcript-exchange:2#/$defs/deliveryState" },
         "trace": { "$ref": "#/$defs/trace" },

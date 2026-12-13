@@ -32,8 +32,8 @@ MCP delegate handler
 MCP assignment_prepare / assignment_submit / assignment_status (host opt-in)
   -> AssignmentService for admission, recovery and waiting
      -> WorkspaceWriter / WorkspaceTranscript
-     -> Claude packet adapter
-MCP assignment_read
+     -> Claude or AGY packet adapter
+MCP assignment_read / assignment_export
   -> verified published workspace prefix / reconstruction
 
 MCP send/read/wait/run/exec
@@ -85,9 +85,14 @@ To enable the [assignment tools](src/assignment-tools.ts), set `PARA_ASSIGNMENT_
 absolute path of the qualified Windows Claude executable in the trusted host launcher.
 Leave it unset to omit them. The launch workspace comes from `PARA_WORKSPACE_ROOT`
 or the server's working directory. Use this setting only for clients trusted to read
-the entire published v3 workspace and submit review packets to Claude. The shared
-workspace principal identifies that grant. Individual sender identity remains unknown.
-Access to these tools grants no operation for resuming a model's native history.
+the entire published v3 workspace and submit review packets. The shared workspace
+principal identifies that grant. The host can add the following options.
+
+| Launcher variable | Effect |
+| --- | --- |
+| `PARA_ASSIGNMENT_AGY` | Absolute AGY executable for fresh Gemini reviews |
+| `PARA_ASSIGNMENT_SENDER` | Stable application label for new turns, recorded as asserted. Omit for unknown. Keep the label fixed for exact retries. |
+| `PARA_ASSIGNMENT_RESUME=claude` | Authorize this host to resume verified Claude packet histories within their assignments. Off by default. |
 
 For a fresh review, the calling agent runs the following sequence.
 
@@ -96,7 +101,8 @@ For a fresh review, the calling agent runs the following sequence.
    no ledger, sends no prompt and requires no credential entry. The caller retains
    the reference across reconnects. The server keeps no separate prepared-attempt log.
 2. Call `assignment_submit` with that `attempt`, a `question` and an `evidence` string.
-   Each text field allows up to 65536 UTF-8 bytes. The receipt names the exchange
+   Choose `reviewer` of `claude` (default) or `agy` if configured. Each text
+   field allows up to 65536 UTF-8 bytes. The receipt names the exchange
    and assignment. A pending receipt means accepted work, with no promise of completion.
 3. Call `assignment_status` with the same `attempt` and optional `wait_ms` from 0 to
    30000. This also works when the submit response was lost. On `ATTEMPT_UNAVAILABLE`
@@ -109,11 +115,23 @@ For a fresh review, the calling agent runs the following sequence.
 5. Call [`assignment_export`](#markdown-transcripts) with `{}` for the workspace
    or `{"assignment_id":"…"}` for one assignment.
 
-For a challenge, prepare a new attempt with operation `continue`. Add `challenge` to
-the submit arguments with the predecessor `exchange_id`, whole reply `sha256`, and a
-nonempty half-open byte range `[start, end)` of at most 65536 bytes on UTF-8 boundaries.
-The host includes those exact bytes in a fresh Claude session in the same assignment.
-It accepts no caller-selected executable, model, principal, sender or native session.
+For each additional turn prepare a new attempt with operation `continue`.
+
+- For an independent second opinion, submit only the attempt, the other
+  `reviewer` and `peer_of` set to the initial exchange ID. The host sends
+  the original packet verbatim. The second reviewer receives no first reply.
+- To quote another turn, submit a question, evidence, explicit reviewer and
+  `challenge` containing the source `exchange_id`, whole reply `sha256` and a
+  nonempty half-open range `[start, end)` of at most 65536 bytes on UTF-8 boundaries.
+  Its `relation` defaults to `challenges`. Use `answers` to reply to a critique.
+  Optional `challenge.context_from` includes the selected reviewer's own
+  earlier report in this assignment, up to 65536 bytes.
+- A challenge normally starts a new session. To resume Claude when authorized,
+  add top-level `resume_from` with the latest exchange ID in that Claude session.
+  This can differ from the quoted exchange. The writer checks the expected
+  head before admission. On `HEAD_ADVANCED`, read the newer exchanges first.
+  Exact retries recover the original receipt. Callers cannot supply a native
+  conversation ID, sender, model, executable or principal.
 
 The [MCP reader](src/assignment-read.ts) supports the [investigation queries](#independent-assignment-reader)
 below. For `read`, pass `exchange_id` and `selector` directly inside `query`. The host supplies
@@ -128,6 +146,9 @@ Run `pwsh -NoProfile -File ./tests/run.ps1 -Suite assignment-public` for bounded
 The optional `-Live -Suite live-assignment-public` uses one signed-in Claude turn, then
 reopens through a second launcher with an unavailable executable to check recovery.
 Claude may retain the native session after the temporary workspace is removed.
+The optional `-Live -Suite live-assignment-cross` uses four Claude and two
+AGY turns. It compares a Claude resume with two fresh reconstructions of the
+same answer packet and reopens the transcript through an offline client.
 
 #### Markdown transcripts
 
@@ -242,7 +263,15 @@ Windows Claude Code 2.1.345, Opus 5.5, xhigh, safe mode and an empty tool list. 
 explicit executable path comes from the host. It uses a dedicated packet directory and
 the local user's default Claude store. The ordinary v2 delegate keeps its existing policy.
 
-The service mints each fresh native target from the workspace ledger, exchange and
+The [AGY profile](src/v3/agy.ts) pins Windows AGY 1.5.30, Gemini 4 Neon High,
+high effort, sandbox and strict tool permissions. It checks the reported model,
+conversation IDs and successful final result, rejecting observed tool events.
+AGY conversation IDs provide attribution. Native continuity remains unverified.
+The reader exposes reported token counts per exchange when available. Claude
+reports per-model counts since the last result and AGY reports result-level counts.
+Missing categories are unknown. Categories may overlap.
+
+For Claude the service mints each fresh native target from the workspace ledger, exchange and
 profile. Only that workspace can derive a valid resume origin for this profile.
 The writer reserves it through terminal publication. A changed store, imported ID or
 unconfirmed origin cannot start a resume. This exclusion covers cooperating v3 writers.
@@ -451,7 +480,7 @@ Call `delegate` with `{"application":"agy","handle":"review","prompt":"Reply wit
 | `delegate` | Execute one exact prompt as a serialized, evidence-backed mediated turn; returns receiver reply plus bounded receipt |
 | `scrutinize` | Query exchange summaries, typed record projections, or an exact zero-based step without mutating the ledger |
 | `assignment_prepare` | Get a workspace and operation reference before sending work, when [assignments are enabled](#public-assignment-tools) |
-| `assignment_submit` | Submit or retry a fresh review or a reconstructed challenge |
+| `assignment_submit` | Send or retry a review, independent peer packet, challenge or answer |
 | `assignment_status` | Recover a receipt or wait for publication with the saved attempt |
 | `assignment_read` | Page through a verified v3 snapshot or compare published exchanges |
 | `assignment_export` | Save the workspace or one assignment as a [Markdown transcript](#markdown-transcripts) |

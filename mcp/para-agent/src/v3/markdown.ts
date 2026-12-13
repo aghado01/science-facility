@@ -83,8 +83,13 @@ export function renderTranscript(timeline: readonly TimedEntry[], snapshot: stri
     }
     const context = a.citations.map(c => {
       const target = numbers.get(c.target.exchange_id);
-      return c.relation + " " + (target ? `[turn ${target}](#turn-${target})` : label(c.target.exchange_id));
+      const part = c.target.selector === "prompt" ? " prompt from" : "";
+      return c.relation + part + " " + (target ? `[turn ${target}](#turn-${target})` : label(c.target.exchange_id));
     });
+    if (a.continuation.mode === "native_resume" && a.continuation.expected_head) {
+      const head = numbers.get(a.continuation.expected_head);
+      if (head) context.push(`expected prior [turn ${head}](#turn-${head})`);
+    }
     references.push(`| ${link} | ${label(a.binding.assignment_id)} | ${label(a.exchange_id)} |`);
     const mode = { fresh: "Fresh session", native_resume: "Native resume", reconstruction: "Reconstructed context" }[a.continuation.mode];
     const history = !t ? mode + " requested"

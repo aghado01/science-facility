@@ -80,6 +80,49 @@ async function waitLaunches(root, count = 1, timeoutMs = 10000) {
   throw new Error(`timed out waiting for ${count} launch(es)`);
 }
 
+test("independent reviewers share a packet and quote each other without sharing a native session", async t => {
+  const root = workspace(t);
+  const client = await connectPublic(t, root, "cross");
+  const schemas = await loadSchemas(client);
+  const prepare = async (operation = "continue") => (await ok(client, schemas, "assignment_prepare", { operation })).attempt;
+  const first = await complete(client, schemas, { attempt: await prepare("submit"), question: "Read", evidence: "graph 🧪" });
+  const peer = { attempt: await prepare(), peer_of: first.exchange_id, reviewer: "agy" };
+  await expectError(client, "assignment_submit", { ...peer, reviewer: "claude" }, "INVALID_PEER");
+  await expectError(client, "assignment_submit", { ...peer, evidence: "changed" }, "INVALID_PEER");
+  const second = await complete(client, schemas, peer);
+  assert.deepEqual(await complete(client, schemas, peer), second);
+  const reply = (await ok(client, schemas, "assignment_read", {
+    query: { op: "read", exchange_id: second.exchange_id, selector: "reply" },
+  })).result;
+  const review = { attempt: await prepare(), question: "Answer", evidence: "graph 🧪",
+    challenge: { exchange_id: second.exchange_id, sha256: reply.sha256, start: 0, end: reply.bytes, relation: "answers" } };
+  await expectError(client, "assignment_submit", review, "INVALID_CHALLENGE");
+  await expectError(client, "assignment_submit", { ...review, reviewer: "claude", resume_from: first.exchange_id },
+    "UNSUPPORTED_RESUME");
+  const answer = { ...review, reviewer: "claude", challenge: { ...review.challenge, context_from: first.exchange_id } };
+  await expectError(client, "assignment_submit", { ...answer,
+    challenge: { ...answer.challenge, context_from: second.exchange_id } }, "INVALID_CONTEXT");
+  const third = await complete(client, schemas, answer);
+  assert.equal(first.assignment_id, second.assignment_id);
+  assert.equal(second.assignment_id, third.assignment_id);
+  const another = await connectPublic(t, root, "offline");
+  const output = await ok(another, schemas, "assignment_export", { assignment_id: first.assignment_id });
+  const text = readFileSync(output.path, "utf8");
+  assert.equal(output.turns, 3);
+  assert.match(text, /@codex` \(asserted\)/);
+  assert.match(text, /@gemini\/gemini-4-neon-high#/);
+  assert.match(text, /answers \[turn 2\]/);
+  const [a,b,c] = readFileSync(route(root).journal, "utf8").trimEnd().split("\n").map(JSON.parse)
+    .filter(row => row.record_type === "exchange_acceptance");
+  assert.deepEqual(a.prompt, b.prompt);
+  assert.deepEqual(a.inputs, b.inputs);
+  assert.equal(b.native_lease_generation, undefined);
+  assert.equal(new Set([a,b,c].map(r => r.binding.receiver.session_id)).size, 3);
+  assert.equal(c.citations[0].excerpt.content.text, reply.text);
+  assert.equal(c.continuation.predecessor_session_id, a.binding.receiver.session_id);
+  assert.equal(readLaunches(root).length, 3);
+});
+
 test("dropped submit response recovers via peer without duplicate dispatch", async t => {
   const root = workspace(t);
   const paused = await connectPublic(t, root, "pause");

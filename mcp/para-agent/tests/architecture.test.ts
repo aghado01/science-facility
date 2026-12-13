@@ -29,6 +29,7 @@ test("v3 readers and assignment services stay independent of execution backends"
   });
   try {
     await import("../src/v3/reconstruction.ts");
+    await import("../src/transcript-export.ts");
     assert.ok(loaded.has("v3/snapshot.ts"), "reader graph was already cached");
     for (const target of ["node:sqlite", "v3/protocol.ts", "v3/store.ts", "v3/service.ts"]) {
       assert.ok(!loaded.has(target), `Reader loads writer or dispatch code: ${target}`);
@@ -38,6 +39,7 @@ test("v3 readers and assignment services stay independent of execution backends"
     for (const target of [
       "node:child_process", "mux.js", "native-client.ts", "deps.ts", "index.js",
       "v3/claude-profile.ts", "v3/claude.ts", "v3/review.ts",
+      "v3/agy-profile.ts", "v3/agy.ts", "v3/packet-profile.ts", "v3/packet-frames.ts",
     ]) {
       assert.ok(!loaded.has(target), `Core depends on an execution or hosting detail: ${target}`);
     }

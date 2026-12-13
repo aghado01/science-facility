@@ -47,6 +47,8 @@ test("saved JSONL and row arrays give identical, reproducible Markdown without o
   const receipt = JSON.parse(cli.stdout);
   assert.deepEqual(exportTranscript(lines, "review", out), receipt);
   assert.equal(readFileSync(out).length, receipt.bytes);
+  writeFileSync(lines, rows.map(row => JSON.stringify(row)).join("\r\n"));
+  assert.deepEqual(exportTranscript(lines, "review", out), receipt);
   assert.throws(() => exportTranscript(lines, "elsewhere"), { code: "SOURCE_UNAVAILABLE" });
   writeFileSync(out, "operator's notes");
   assert.throws(() => exportTranscript(lines, "review", out), { code: "EXPORT_EXISTS" });

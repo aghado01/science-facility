@@ -20,6 +20,8 @@ export interface ExchangeDescription {
   sender_strength: Endpoint["strength"];
   binding: Binding;
   requested_mode: Continuation["mode"];
+  expected_head?: string;
+  usage?: Omit<NonNullable<Terminal["usage"]>, "source">;
   predecessor_session_id: string | null;
   session_relation: Terminal["session_relation"] | null;
   requested_model: string | null;
@@ -187,6 +189,9 @@ export function describeExchange(entry: Entry): ExchangeDescription {
     sender_strength: projected.binding.sender.strength,
     binding: projected.binding,
     requested_mode: projected.requested_mode,
+    ...(acceptance.continuation.mode === "native_resume" && acceptance.continuation.expected_head &&
+      { expected_head: acceptance.continuation.expected_head }),
+    ...(terminal?.usage && { usage: { scope: terminal.usage.scope, tokens: { ...terminal.usage.tokens } } }),
     predecessor_session_id:
       acceptance.continuation.mode === "reconstruction" ? acceptance.continuation.predecessor_session_id : null,
     session_relation: projected.session_relation,

@@ -97,6 +97,11 @@
       "path": "assignment-service.test.js"
     },
     {
+      "id": "assignment-agy",
+      "runner": "node-test",
+      "path": "assignment-agy.test.js"
+    },
+    {
       "id": "assignment-review",
       "runner": "node-test",
       "path": "assignment-review.test.js"
@@ -188,6 +193,11 @@
     }
   ],
   "live": [
+    {
+      "id": "live-assignment-cross",
+      "runner": "node-test",
+      "path": "live-assignment-cross.test.js"
+    },
     {
       "id": "live-assignment-public",
       "runner": "node-test",

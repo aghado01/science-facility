@@ -46,8 +46,11 @@ export function exportTranscript(source: string, assignment?: string, destinatio
       : exportWorkspaceTranscript(root, assignment);
   }
   const data = readFileSync(file);
+  // A standalone JSONL archive may end immediately after the last complete object.
+  // Live journals always go through publication verification above.
   const rows: unknown = extname(file).toLowerCase() === ".jsonl"
-    ? readRows(data) : JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data));
+    ? readRows(data.length && data.at(-1) !== 10 ? Buffer.concat([data, Buffer.from("\n")]) : data)
+    : JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data));
   check(Array.isArray(rows), "INVALID_EXPORT", "Expected a saved v3 row array or JSONL transcript");
   return save(reconstruct(rows), parent, assignment, destination);
 }

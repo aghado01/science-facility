@@ -5,6 +5,7 @@ Choose the evidence store for the operation that produced the record.
 - The v2 mediated transcript contains accepted `delegate` exchanges projected from correlated native events.
 - For v3 reviews, use `assignment_read` with `query` set to `{"op":"list"}`. Read a contribution with `op` set to `read`, its `exchange_id` and a `selector` of `prompt`, `reply` or a step number. Pass `next_cursor` as `cursor` beside the unchanged query to continue the same snapshot. Stop at null. Use `assignment_status` for the current receipt.
 - To save a speaker-labeled Markdown transcript, call `assignment_export` with an `assignment_id` for one assignment or `{}` for the entire published workspace. Give the user the returned path. The file includes full prompts and evidence.
+- For an independent second reviewer, prepare a `continue` attempt and submit it with `reviewer` and `peer_of` pointing to the initial exchange. Use `challenge` for an exact quote and `challenge.context_from` for the receiver's earlier report. Use `resume_from` only when the host enables it and you intend to continue that Claude session.
 - The Console Journal contains `run` turns and optional interactive capture. It cannot establish mediated exchange boundaries.
 
 ## Mediated transcript: `scrutinize`

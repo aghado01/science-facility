@@ -99,6 +99,17 @@ function project(a, events, expectedSession) {
   });
 }
 
+test("Claude usage is scoped to the selected model and last result", () => {
+  const id = randomUUID(), events = frames(id);
+  events[1].modelUsage = { [MODEL]: { inputTokens: 992 } };
+  assert.equal(project(request().intent, events, id).usage, undefined);
+  events[1].model_usage_since_last_result = { other: { inputTokens: 10 },
+    [MODEL]: { inputTokens: 1, outputTokens: 3, cacheReadInputTokens: 0, costUSD: 777 } };
+  const obs = project(request().intent, events, id);
+  assert.deepEqual(obs.usage, { scope: "claude_model_since_last_result", source: obs.native.source,
+    tokens: { input: 1, output: 3, cache_read: 0 } });
+});
+
 test("Claude projection rejects mixed frames, wrong models, tools, damaged UTF-8 and duplicate results", () => {
   const a = request().intent, id = randomUUID(), [init, result] = frames(id);
   for (const [events, code] of [
@@ -220,4 +231,76 @@ test("one fenced native target blocks competing aliases and quarantines a mismat
     assert.equal(view.summary(x2.exchange_id).report.sha256, sha256);
     await assert.rejects(service().submit(next()), { code: "CONVERSATION_QUARANTINED" });
     assert.equal(launches.length, 2);
+  });
+
+test("a pinned native resume refuses an advanced, pending or unverified head without launching",
+  { skip: process.platform !== "win32" }, async t => {
+    const root = workspace(t), release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    const launches = [];
+    t.mock.method(ProcessNativeClient.prototype, "run", async ({ args }) => {
+      if (args[0] === "--version") return { ok: true, stdout: Buffer.from("2.1.345 (Claude Code)\n") };
+      const id = args.at(-1);
+      launches.push(id);
+      if (launches.length === 3) await release.promise;
+      return { ok: true, termination: { closed: true }, prompt: { writeCompletedAt: new Date().toISOString() },
+        timing: { endedAt: Date.now() }, output: { truncated: false },
+        stdout: Buffer.from(frames(id).map(event => JSON.stringify(event) + "\n").join("")) };
+    });
+    const service = () => new AssignmentService(root, claudeProfile(root, process.execPath));
+    const x1 = await submit(service(), reviewRequest(root, sender, packet()));
+    const { sha256 } = readPublished(root).summary(x1.exchange_id).report;
+    // Every follow-up quotes x1. Only the expected head varies.
+    const follow = head => {
+      const q = reviewRequest(root, sender, { ...packet(), challenge: {
+        mode: "native_resume", exchange_id: x1.exchange_id, start: 0, end: 7, sha256,
+      } });
+      q.intent.continuation.expected_head = head.exchange_id;
+      return q;
+    };
+
+    const A = service(), B = service();
+    const a = follow(x1), b = follow(x1);
+    const x2 = await submit(A, a);
+    assert.equal(x2.status, "completed");
+    assert.equal(readPublished(root).summary(x2.exchange_id).session_relation, "resume_observed");
+    assert.deepEqual(await A.submit(a), x2);
+    await assert.rejects(B.submit(b), { code: "HEAD_ADVANCED" });
+    assert.equal(readPublished(root).rows().length, 7);
+    assert.equal(launches.length, 2);
+
+    const c = follow(x2);
+    assert.equal(c.intent.citations[0].target.exchange_id, x1.exchange_id);
+    const x3 = await B.submit(c);
+    await assert.rejects(B.submit(follow(x2)), { code: "HEAD_ADVANCED" });
+    await assert.rejects(B.submit(follow(x3)), { code: "RESUME_UNKNOWN" });
+    release.resolve();
+    assert.equal((await B.wait(x3.exchange_id, c.credential, 3000)).status, "completed");
+    assert.equal(launches.length, 3);
+    assert.equal(new Set(launches).size, 1);
+
+    const view = readPublished(root), adapter = claudeProfile(root, process.execPath);
+    const isHead = row => row.record_type === "exchange_acceptance" && row.exchange_id === x3.exchange_id;
+    const head = view.rows().find(isHead);
+    const { native } = view.summary(x3.exchange_id);
+    const next = { ...head, exchange_id: randomUUID(),
+      continuation: { ...head.continuation, expected_head: x3.exchange_id } };
+    const reserve = (facts, fields) => adapter.reserveNative(next, {
+      rows: () => view.rows().map(row => isHead(row) ? { ...row, ...fields } : row),
+      summary: id => id === x3.exchange_id ? { ...view.summary(id), ...facts } : view.summary(id),
+    });
+    assert.doesNotThrow(() => reserve());
+    for (const facts of [
+      { status: "failed" }, { session_relation: "unverified" }, { native_stop_confirmed: false },
+      { observed_model: "other" }, { native: null }, { native: { ...native, turn_id: null } },
+      { native: { ...native, store_id: "other" } }, { native: { ...native, conversation_id: randomUUID() } },
+    ]) assert.throws(() => reserve(facts), { code: "RESUME_UNKNOWN" });
+    for (const fields of [
+      { native_lease_generation: "other" },
+      { binding: { ...head.binding, assignment_id: "other" } },
+      { binding: { ...head.binding, profile_id: "other" } },
+      { binding: { ...head.binding, lane_id: "other" } },
+      { binding: { ...head.binding, receiver: { ...head.binding.receiver, participant_id: "other" } } },
+    ]) assert.throws(() => reserve({}, fields), { code: "RESUME_UNKNOWN" });
+    assert.equal(launches.length, 3);
   });

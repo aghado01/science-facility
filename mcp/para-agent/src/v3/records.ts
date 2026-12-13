@@ -47,7 +47,7 @@ export interface Citation {
 export type Continuation =
   | { mode: "fresh" }
   | { mode: "reconstruction"; predecessor_session_id: string }
-  | { mode: "native_resume"; store_id: string; conversation_id: string };
+  | { mode: "native_resume"; store_id: string; conversation_id: string; expected_head?: string };
 
 export interface Acceptance {
   record_type: "exchange_acceptance";
@@ -94,6 +94,8 @@ export interface Terminal {
   // Missing native identifiers are observations only. They cannot establish continuity.
   native?: { store_id: string | null; conversation_id: string; turn_id: string | null; source: RawTraceRef };
   model?: { id: string; source: RawTraceRef };
+  usage?: { scope: "claude_model_since_last_result" | "agy_result"; source: RawTraceRef;
+    tokens: Partial<Record<"input" | "output" | "thinking" | "cache_read" | "cache_creation" | "total", number>> };
   evidence: { before: Basis; after: Basis; tools: "observed" | "unavailable" };
   delivery: { events: { stage: "rendered" | "adapter_emitted" | "host_acknowledged" | "receiver_observed" | "model_visible";
     observed_at: string; evidence: { kind: "mediation_observation" | "adapter_receipt" | "host_receipt" | "native_event"; ref: string } }[] };
