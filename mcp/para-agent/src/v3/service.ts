@@ -1,6 +1,8 @@
 import { realpathSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Acceptance } from "./records.ts";
+import type { Acceptance, Endpoint } from "./records.ts";
+import { PersistedValidationError } from "../schema-validation.js";
+import { qualifyObservation } from "./qualification.ts";
 import type { Observation } from "./assembler.ts";
 import { WorkspaceWriter } from "./store.ts";
 import type { StoreHooks } from "./store.ts";
@@ -19,6 +21,10 @@ import { check } from "./validation.ts";
 
 const CANCEL_GRACE_MS = 250;
 const WAIT_POLL_MS = 25;
+
+interface ServiceHooks extends StoreHooks {
+  resolvePrincipal?(principal: string): Endpoint | undefined;
+}
 
 interface Inflight {
   retry: Acceptance["retry"];
@@ -52,13 +58,13 @@ async function waitForAdmission(promise: Promise<Receipt>, signal?: AbortSignal)
 export class AssignmentService {
   #root: string;
   #adapter: Adapter;
-  #hooks: StoreHooks | undefined;
+  #hooks: ServiceHooks | undefined;
   #writer: WorkspaceWriter | null = null;
   #inflight = new Map<string, Inflight>();
   #active = new Map<string, ActiveJob>();
   #commitErrors = new Map<string, Error>();
 
-  constructor(root: string, adapter: Adapter, hooks?: StoreHooks) {
+  constructor(root: string, adapter: Adapter, hooks?: ServiceHooks) {
     this.#root = realpathSync.native(root);
     this.#adapter = adapter;
     this.#hooks = hooks;
@@ -66,7 +72,8 @@ export class AssignmentService {
 
   async submit(request: Request, signal?: AbortSignal): Promise<Receipt> {
     signal?.throwIfAborted();
-    const p = prepare(this.#root, request);
+    const principal = request.credential?.principal;
+    const p = prepare(this.#root, request, principal ? this.#hooks?.resolvePrincipal?.(principal) : undefined);
     const inflight = this.#inflight.get(p.lookup);
     if (inflight) {
       checkRetry(inflight.retry, p.retry);
@@ -148,10 +155,16 @@ export class AssignmentService {
   }
 
   async #admit(p: Prepared, writer: WorkspaceWriter): Promise<Receipt> {
+    check(p.intent.continuation.mode !== "native_resume" || this.#adapter.reserveNative,
+      "UNSUPPORTED_RESUME", "This profile does not establish exclusive native continuity");
     await this.#adapter.ready(structuredClone(p.intent));
     const existing = lookup(writer.ledger, p);
     if (existing) return existing;
     const acceptance = makeAcceptance(p, writer.header, writer.generation);
+    if (this.#adapter.reserveNative) {
+      this.#adapter.reserveNative(structuredClone(acceptance), writer.ledger);
+      acceptance.native_lease_generation = writer.generation;
+    }
     writer.accept(acceptance);
     const rec = receipt(writer.ledger, acceptance.exchange_id);
     this.#startJob(writer, acceptance);
@@ -197,14 +210,25 @@ export class AssignmentService {
           return failure(acceptance, "ADAPTER_EXECUTION_ERROR");
         }
       };
-      const observation = await Promise.race([execute(), grace.promise]);
-      try {
-        writer.commit(acceptance.exchange_id, observation);
-      } catch (error) {
-        // A rejected projection leaves the acceptance untouched. A storage
-        // error instead poisons the writer and must go through recovery.
-        if (!writer.canFinalize(acceptance.exchange_id)) throw error;
-        writer.commit(acceptance.exchange_id, failure(acceptance, "INVALID_ADAPTER_OBSERVATION"));
+      let observation = await Promise.race([execute(), grace.promise]);
+      // Each qualification can only remove a claim batch or downgrade continuity.
+      // Revalidate the whole candidate. Never retry a storage failure.
+      for (;;) {
+        try {
+          writer.commit(acceptance.exchange_id, observation);
+          break;
+        } catch (error) {
+          if (!writer.canFinalize(acceptance.exchange_id)) throw error;
+          const qualified = qualifyObservation(observation, error);
+          if (qualified) {
+            observation = qualified;
+            continue;
+          }
+          const invalid = failure(acceptance, "INVALID_ADAPTER_OBSERVATION");
+          if (error instanceof PersistedValidationError) invalid.diagnostics = [{ code: error.code }];
+          writer.commit(acceptance.exchange_id, invalid);
+          break;
+        }
       }
     } finally {
       if (deadlineTimer !== null) clearTimeout(deadlineTimer);

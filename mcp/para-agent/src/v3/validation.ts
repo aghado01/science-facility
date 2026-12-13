@@ -56,6 +56,8 @@ export function assertCitations(header: Header, entries: ReadonlyMap<string, Ent
 }
 
 export function assertAcceptance(header: Header, row: Acceptance) {
+  check(row.native_lease_generation === undefined || row.native_lease_generation === row.writer_generation,
+    "NATIVE_GENERATION", "Native reservation must be held by the accepting workspace writer");
   check(row.ledger_id === header.ledger_id && Date.parse(row.accepted_at) >= Date.parse(header.created_at),
     "ACCEPTANCE_HEADER_MISMATCH", "Acceptance must belong to an existing ledger");
   assertContent(row.prompt);

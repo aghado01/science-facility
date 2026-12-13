@@ -3,34 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-import { importDependency } from "../src/node-modules.ts";
 import { readPublished, readRows, route } from "../src/v3/snapshot.ts";
 import { request, workspace } from "./support/assignment-fixture.js";
-
-const { Client } = await importDependency("@modelcontextprotocol/sdk/client/index.js");
-const { StdioClientTransport } = await importDependency("@modelcontextprotocol/sdk/client/stdio.js");
-const peer = fileURLToPath(new URL("./support/assignment-mcp.js", import.meta.url));
-
-async function connect(t, root, mode = "normal") {
-  const client = new Client({ name: "admission-test", version: "1" });
-  const transport = new StdioClientTransport({ command: process.execPath, args: [peer, root, mode],
-    env: { ...process.env }, stderr: "pipe" });
-  let diagnostics = "";
-  transport.stderr.on("data", data => diagnostics += data);
-  t.after(async () => { await client.close(); });
-  try {
-    await client.connect(transport);
-  } catch (error) {
-    throw new Error(diagnostics || error.message, { cause: error });
-  }
-  return async (op, data = {}, signal) => {
-    const answer = await client.callTool({ name: "exercise", arguments: { op, args: JSON.stringify(data) } },
-      undefined, { timeout: 20000, signal });
-    assert.ok(!answer.isError, answer.content[0]?.text);
-    return JSON.parse(answer.content[0].text);
-  };
-}
+import { connect } from "./support/assignment-peer.js";
 
 function lines(root, file = "launches") {
   const path = join(root, file);

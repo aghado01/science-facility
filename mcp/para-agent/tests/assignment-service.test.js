@@ -70,16 +70,22 @@ test("early waiter abort and reentrant readiness still produce a single launch a
 
 test("host-bound retries authorize before disclosing intent or response", async t => {
   const root = workspace(t), q = request();
-  const s = new AssignmentService(root, normal);
+  const registration = { resolvePrincipal: p => p === "verified-A"
+    ? { strength: "host_bound", participant_id: "A" } : undefined };
+  const s = new AssignmentService(root, normal, registration);
   q.intent.binding.sender = { strength: "host_bound", participant_id: "A" };
   await assert.rejects(s.submit(q), { code: "FORBIDDEN" });
   assert.equal(existsSync(route(root).dir), false);
   q.credential = { key: "host-key", principal: "verified-A" };
+  await assert.rejects(new AssignmentService(root, normal).submit(q), { code: "FORBIDDEN" });
+  q.intent.binding.sender.participant_id = "C";
+  await assert.rejects(s.submit(q), { code: "FORBIDDEN" });
+  q.intent.binding.sender.participant_id = "A";
   const done = await wait(s, await s.submit(q), q);
   const other = { key: "host-key", principal: "verified-C" };
   assert.throws(() => s.inspect(done.exchange_id, other), { code: "FORBIDDEN" });
   await assert.rejects(s.submit({ ...q, credential: other }), { code: "FORBIDDEN" });
-  assert.deepEqual(await new AssignmentService(root, normal).submit(q), done);
+  assert.deepEqual(await new AssignmentService(root, normal, registration).submit(q), done);
   for (const change of [
     { deadline_ms: 250 }, { report: "none" }, { inputs: [q.intent.prompt] },
     { binding: { ...q.intent.binding, profile_id: "other" } },

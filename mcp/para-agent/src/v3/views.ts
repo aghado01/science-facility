@@ -91,6 +91,9 @@ export function projectEntry(entry: Entry) {
     failure_code: terminal?.failure_code ?? null,
     citations: acceptance.citations.map(projectCitation),
     claims: terminal ? terminal.claims.map(projectCitation) : [],
+    diagnostics: terminal?.diagnostics?.map(d => ({
+      code: d.code, rejected_count: d.rejected_claims?.length ?? 0,
+    })) ?? [],
   };
 }
 

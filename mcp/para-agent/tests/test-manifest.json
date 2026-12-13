@@ -82,6 +82,11 @@
       "path": "assignment-service.test.js"
     },
     {
+      "id": "assignment-review",
+      "runner": "node-test",
+      "path": "assignment-review.test.js"
+    },
+    {
       "id": "assignment-process",
       "runner": "node-test",
       "path": "assignment-process.test.js"
@@ -153,6 +158,11 @@
     }
   ],
   "live": [
+    {
+      "id": "live-assignment-review",
+      "runner": "node-test",
+      "path": "live-assignment-review.test.js"
+    },
     {
       "id": "live-claude",
       "runner": "node-test",

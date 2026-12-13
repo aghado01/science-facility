@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { semanticSha256 } from "../client-integration/semantic-json.js";
 import type { LedgerReader, Observation } from "./assembler.ts";
-import type { Acceptance, Binding, Header, Terminal } from "./records.ts";
+import type { Acceptance, Binding, Endpoint, Header, Terminal } from "./records.ts";
+import { assertSender } from "./qualification.ts";
 import { route } from "./snapshot.ts";
 import { assertRow, check } from "./validation.ts";
 
@@ -25,6 +26,9 @@ export interface Receipt {
 }
 export interface Adapter {
   ready(intent: Intent): Promise<void>;
+  // Only profiles with a fenced, workspace-exclusive native origin may opt in.
+  // Synchronous, under the writer, after readiness and before publication.
+  reserveNative?(acceptance: Acceptance, ledger: LedgerReader): void;
   run(acceptance: Acceptance, signal: AbortSignal): Promise<Observation>;
 }
 
@@ -66,7 +70,7 @@ export function checkRetry(prior: Acceptance["retry"], expected: Acceptance["ret
     "IDEMPOTENCY_CONFLICT", "This attempt already names a different intent");
 }
 
-export function prepare(root: string, request: Request): Prepared {
+export function prepare(root: string, request: Request, verifiedSender?: Endpoint): Prepared {
   const { intent, credential } = request;
   const { workspace_id, ledger_id } = route(root);
   const auth = proof(workspace_id, intent.operation, credential);
@@ -75,15 +79,13 @@ export function prepare(root: string, request: Request): Prepared {
   const i = p.intent;
   check(i.operation === "submit" ? i.assignment_id === undefined : !!i.assignment_id,
     "INVALID_ASSIGNMENT", "Submit creates an assignment, continue requires its ID");
-  check(i.continuation.mode !== "native_resume", "UNSUPPORTED_RESUME",
-    "This profile does not establish exclusive native continuity");
   check(i.deadline_ms === null || i.deadline_ms <= 2_147_483_647, "INVALID_DEADLINE", "Deadline exceeds timer range");
   check(!("assignment_id" in i.binding) && ![
     "record_type", "schema_version", "ledger_id", "exchange_id", "accepted_at",
     "retry", "writer_generation", "native_lease_generation",
   ].some(field => Object.hasOwn(i, field)),
     "INVALID_INTENT", "The service supplies acceptance metadata");
-  authorize(i.binding.sender.strength !== "host_bound" || auth.authorization.kind === "host");
+  assertSender(i.binding.sender, auth.authorization.kind === "host" ? verifiedSender : undefined);
   // Validate the wire shape before passing anything to readiness.
   assertRow(makeAcceptance(p, { ledger_id }, "preflight"));
   return p;

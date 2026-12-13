@@ -44,8 +44,9 @@ The frozen boundary is [MEDIATED-EXCHANGE-CONTRACT.md](contract/MEDIATED-EXCHANG
 
 The [v3 registry](src/schemas/transcript-v3.schema.json) and [assembler](src/v3/assembler.ts)
 now back an internal [assignment service](src/v3/service.ts) with durable acceptance,
-independent waits and crash recovery. The public MCP still writes v2. The v3 process
-tests use disposable stdio servers and a counting adapter. No model account is needed.
+independent waits and crash recovery. The public MCP still writes v2. The bounded
+v3 process tests use disposable stdio servers and a counting adapter. One separate
+opt-in experiment uses persistent Claude Code sessions.
 
 The [three-participant fixture](tests/fixtures/transcript-v3/interleaved.json) starts
 with A asking B a question. B cites that pending question when asking C. C's answer
@@ -70,13 +71,16 @@ with `pwsh -NoProfile -File ./tests/run.ps1 -Suite transcript-v3`.
 
 Use the [internal protocol](src/v3/protocol.ts) from a trusted host. For an unbound caller,
 obtain a random key and independent secret with `prepareCapability()` **before** submission.
-Retain both across reconnects. A principal or host-bound identity must come from a verified
-host registration. Do not expose those fields as caller-controlled MCP arguments.
+Retain both across reconnects. A principal must come from a verified host registration.
+For a host-bound sender, supply an independent `resolvePrincipal` mapping to the service.
+It must match both the participant and any claimed session. Do not expose those fields
+as caller-controlled MCP arguments.
 
 - `submit(request, signal?)` returns the accepted IDs and current status. Keep the key,
   credential and exact intent unchanged when retrying. A changed intent conflicts after
   authorization. Changing the key starts a new attempt. A fresh submission creates an
-  assignment. A continuation names an existing assignment. Native resume remains disabled.
+  assignment. A continuation names an existing assignment. Adapters without a native
+  reservation check reject resume before dispatch.
 - `inspect(id, credential)` and `wait(id, credential, waitMs, signal?)` read published state.
   A wait timeout returns the latest receipt. Aborting a wait or a submission RPC detaches
   the waiter. Only owner-local `cancel(id, credential)` or the execution deadline requests
@@ -103,6 +107,36 @@ It replays the journal on open and makes no guarantee about power loss or networ
 Run `pwsh -NoProfile -File ./tests/run.ps1 -Suite assignment-service` for lifecycle tests
 and `pwsh -NoProfile -File ./tests/run.ps1 -Suite assignment-process` for dropped responses,
 live handoff and two competing successors at three crash boundaries.
+
+#### Two-pass packet review
+
+The [review builder](src/v3/review.ts) is for trusted hosts that already have workspace
+read and execution authority. It selects a passage by exchange ID, whole report SHA-256
+and half-open UTF-8 byte range. The accepted prompt is exactly the text sent to stdin,
+including the evidence and passage. The [Claude profile](src/v3/claude-profile.ts) pins
+Windows Claude Code 2.1.345, Opus 5.5, xhigh, safe mode and an empty tool list. Its
+explicit executable path comes from the host. It uses a dedicated packet directory and
+the local user's default Claude store. The ordinary v2 delegate keeps its existing policy.
+
+The service mints each fresh native target from the workspace ledger, exchange and
+profile. Only that workspace can derive a valid resume origin for this profile.
+The writer reserves it through terminal publication. A changed store, imported ID or
+unconfirmed origin cannot start a resume. This exclusion covers cooperating v3 writers.
+Independent manual CLI use is outside it. A matching native ID does not establish
+which prior tokens the model saw.
+
+Reconstruction starts a new history and requires verified bytes from a predecessor
+of the same participant. A rejected citation batch is retained under `diagnostics`.
+An unsupported continuity claim becomes `unverified`. In either case a reply only
+survives if the entire revised observation passes validation. Summary views expose
+diagnostic codes and counts. Trace completeness is independent of claim validation.
+
+Run `pwsh -NoProfile -File ./tests/run.ps1 -Suite assignment-review` for bounded checks.
+The separate `-Live -Suite live-assignment-review` run spends three Claude turns, with
+two disposable stdio peers. It needs a signed-in supported CLI. The test removes its
+workspace, including the private `.para-agent/v3/traces` captures. Claude may retain
+native sessions. Set `PARA_REVIEW_RECEIPT` to a new file path to save the test's prompts,
+reports, selected passage and observations without recovery secrets or raw streams.
 
 ## Install
 

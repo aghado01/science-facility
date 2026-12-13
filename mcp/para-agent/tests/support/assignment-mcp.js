@@ -1,17 +1,26 @@
-// Disposable stdio peer for the two-process suite. Never registered by the production server.
+// Disposable trusted stdio peer for the process suites. Never registered by the public server.
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { McpServer, StdioServerTransport, z } from "../../src/deps.js";
 import { AssignmentService } from "../../src/v3/service.ts";
+import { claudeProfile } from "../../src/v3/claude-profile.ts";
+import { reviewRequest } from "../../src/v3/review.ts";
 import { readPublished } from "../../src/v3/snapshot.ts";
 import { completion } from "./assignment-fixture.js";
 
-const [root, mode] = process.argv.slice(2);
+const [root, mode, binary, participant] = process.argv.slice(2);
 const server = new McpServer({ name: "assignment-fixture", version: "1" });
 const ready = Promise.withResolvers();
 const finish = Promise.withResolvers();
 let probes = 0, launches = 0, admissions = 0;
-const service = new AssignmentService(root, {
+const profile = mode === "packet" ? claudeProfile(root, binary) : null;
+const service = new AssignmentService(root, profile ? {
+  ...profile,
+  async run(a, signal) {
+    launches++;
+    return profile.run(a, signal);
+  },
+} : {
   async ready() {
     probes++;
     if (mode === "pause") await ready.promise;
@@ -40,6 +49,11 @@ const service = new AssignmentService(root, {
 });
 
 async function perform(op, data, signal) {
+  if (profile && (op === "submit" || op === "drop")) {
+    // No caller-supplied native ids, principals, bindings or raw intents in this mode.
+    if (data.credential?.principal !== undefined) throw new Error("Expected a capability");
+    data = reviewRequest(root, { strength: "asserted", participant_id: participant }, data);
+  }
   switch (op) {
     case "submit": case "drop": {
       const result = await service.submit(data, signal);
@@ -57,7 +71,7 @@ async function perform(op, data, signal) {
     case "wait": return service.wait(data.id, data.credential, data.ms, signal);
     case "read": {
       const snapshot = readPublished(root);
-      return snapshot?.read(data) ?? null;
+      return snapshot?.read(data.address ?? data, data.options) ?? null;
     }
     default: throw new Error("Unknown fixture operation");
   }

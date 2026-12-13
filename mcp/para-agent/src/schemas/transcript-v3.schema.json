@@ -386,6 +386,16 @@
         "records": { "type": "array", "items": { "$ref": "#/$defs/assemblyRecord" } },
         "report": { "oneOf": [{ "$ref": "#/$defs/report" }, { "type": "null" }] },
         "claims": { "type": "array", "items": { "$ref": "#/$defs/citation" } },
+        "diagnostics": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["code"],
+            "properties": {
+              "code": { "$ref": "#/$defs/identifier" },
+              "rejected_claims": { "type": "array", "items": { "$ref": "#/$defs/citation" } }
+            }
+          }
+        },
         "failure_code": { "$ref": "#/$defs/identifier" }
       }
     },

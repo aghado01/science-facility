@@ -1,5 +1,6 @@
 import { semanticSha256 } from "../client-integration/semantic-json.js";
 import { ConversationGate } from "../conversation-gate.js";
+import { assertLineage } from "./qualification.ts";
 import type { Acceptance, Address, Entry, Header, LedgerRow, Marker, Terminal } from "./records.ts";
 import { assertAcceptance, assertCitations, assertMarker, assertRow, assertTerminal, check } from "./validation.ts";
 import { projectEntry, readContribution, type ReadContributionOptions } from "./views.ts";
@@ -85,6 +86,7 @@ export class WorkspaceTranscript {
       (this.#sessions.get(session) ?? lane_id) === lane_id,
       "LANE_MISMATCH", "A session and lane must retain their execution binding");
     assertCitations(this.#header, this.#entries, row.citations);
+    assertLineage(row, this.#entries);
 
     // Gate first so a second request to the occupied conversation reports busy.
     const lease = this.#gate.acquire(lane_id, { exchangeId: id });

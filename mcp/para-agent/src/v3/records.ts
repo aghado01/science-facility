@@ -102,6 +102,8 @@ export interface Terminal {
   records: AssemblyRecord[];
   report: null | { selector: "reply"; sha256: string; bytes: number; media_type: "text/plain" | "text/markdown" };
   claims: Citation[];
+  // Rejected assertions are evidence of a validation failure, never resolved citations.
+  diagnostics?: { code: string; rejected_claims?: Citation[] }[];
   failure_code?: string;
 }
 
