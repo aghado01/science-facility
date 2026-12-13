@@ -91,7 +91,8 @@ export interface Terminal {
   execution_generation: string | null;
   native_stop_confirmed: boolean;
   session_relation: "fresh" | "reconstruction" | "resume_observed" | "unverified";
-  native?: { store_id: string; conversation_id: string; turn_id: string; source: RawTraceRef };
+  // Missing native identifiers are observations only. They cannot establish continuity.
+  native?: { store_id: string | null; conversation_id: string; turn_id: string | null; source: RawTraceRef };
   model?: { id: string; source: RawTraceRef };
   evidence: { before: Basis; after: Basis; tools: "observed" | "unavailable" };
   delivery: { events: { stage: "rendered" | "adapter_emitted" | "host_acknowledged" | "receiver_observed" | "model_visible";

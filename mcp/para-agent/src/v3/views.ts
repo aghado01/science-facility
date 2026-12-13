@@ -64,7 +64,7 @@ function isContinuationByte(buf: Uint8Array, index: number): boolean {
   return b !== undefined && (b & 0xc0) === 0x80;
 }
 
-export function projectEntry(entry: Entry) {
+export function projectFacts(entry: Entry) {
   const { acceptance, terminal } = entry;
   const reply = findFinalResponse(terminal);
   return {
@@ -89,6 +89,13 @@ export function projectEntry(entry: Entry) {
     native_stop_confirmed: terminal ? terminal.native_stop_confirmed : null,
     report: terminal?.report ? { ...terminal.report } : null,
     failure_code: terminal?.failure_code ?? null,
+  };
+}
+
+export function projectEntry(entry: Entry) {
+  const { acceptance, terminal } = entry;
+  return {
+    ...projectFacts(entry),
     citations: acceptance.citations.map(projectCitation),
     claims: terminal ? terminal.claims.map(projectCitation) : [],
     diagnostics: terminal?.diagnostics?.map(d => ({
@@ -124,6 +131,19 @@ export function readContribution(
     (typeof selector === "number" && Number.isSafeInteger(selector) && selector >= 0);
   if (!validSelector) throw new ViewError("INVALID_SELECTOR", `invalid contribution selector '${String(selector)}'`);
 
+  const { offset, maxBytes } = pageBounds(options);
+  const entry = entries.get(address.exchange_id);
+  if (!entry) return null;
+  const content = contribution(entry, selector);
+  if (!content) return null;
+  return {
+    address: { workspace_id: header.workspace_id, ledger_id: header.ledger_id, exchange_id: address.exchange_id, selector },
+    step: content.step,
+    ...sliceBody(content.text, offset, maxBytes, options?.sha256),
+  };
+}
+
+function pageBounds(options?: ReadContributionOptions) {
   const offset = options?.offset ?? 0;
   if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
     throw new ViewError("INVALID_OFFSET", `invalid byte offset '${String(offset)}'`);
@@ -133,17 +153,21 @@ export function readContribution(
     throw new ViewError("INVALID_BUDGET", `maxBytes must be an integer in [4, ${MAX_EXCERPT_BYTES}]`);
   }
 
-  const entry = entries.get(address.exchange_id);
-  if (!entry) return null;
+  return { offset, maxBytes };
+}
 
-  const content = contribution(entry, selector);
-  if (!content) return null;
-  const { step, text } = content;
+/** Apply the same integrity checks and UTF-8 budgets to supplied inputs and quotations. */
+export function readBody(text: string, options?: ReadContributionOptions) {
+  const { offset, maxBytes } = pageBounds(options);
+  return sliceBody(text, offset, maxBytes, options?.sha256);
+}
+
+function sliceBody(text: string, offset: number, maxBytes: number, expected?: string) {
   const buf = Buffer.from(text, "utf8");
   const total_bytes = buf.length;
   const sha256 = createHash("sha256").update(buf).digest("hex");
-  if (options?.sha256 !== undefined && options.sha256 !== sha256) {
-    throw new ViewError("DIGEST_MISMATCH", `expected digest '${options.sha256}', observed '${sha256}'`);
+  if (expected !== undefined && expected !== sha256) {
+    throw new ViewError("DIGEST_MISMATCH", `expected digest '${expected}', observed '${sha256}'`);
   }
   if (offset > total_bytes || (offset < total_bytes && isContinuationByte(buf, offset))) {
     throw new ViewError("INVALID_OFFSET", `offset ${offset} is out of range or not a UTF-8 scalar boundary`);
@@ -154,8 +178,6 @@ export function readContribution(
     while (end > offset && isContinuationByte(buf, end)) end--;
   }
   return {
-    address: { workspace_id: header.workspace_id, ledger_id: header.ledger_id, exchange_id: address.exchange_id, selector },
-    step,
     sha256,
     text: buf.subarray(offset, end).toString("utf8"),
     bytes: end - offset,

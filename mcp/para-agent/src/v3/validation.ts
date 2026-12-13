@@ -78,6 +78,8 @@ export function assertTerminal(a: Acceptance, row: Terminal, index: number) {
   const start = Date.parse(a.accepted_at), end = Date.parse(row.exchange_end);
   check(start <= end, "EXCHANGE_TIME_ORDER", "Terminal time precedes acceptance");
   const { native, session_relation: relation, status, failure_code, report } = row;
+  check(!native || relation === "unverified" || (native.store_id && native.turn_id),
+    "NATIVE_INCOMPLETE", "Partial native evidence cannot establish a session relation");
   const mode = a.continuation;
   if (relation === "resume_observed") {
     check(mode.mode === "native_resume" && native && mode.store_id === native.store_id &&

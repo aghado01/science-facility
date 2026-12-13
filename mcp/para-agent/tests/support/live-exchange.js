@@ -95,7 +95,8 @@ export async function liveExchange(t, application, token, { prepareWorkspace } =
     const store = await TranscriptStore.openReadOnly({ workspaceRoot: root, sessionId: handle });
     t.after(() => store.close());
     // Report the actual readiness probe even when the stream omits application identity.
-    const { invocation_descriptor } = await store.select({ kind: "exchange", exchangeId: receipt.exchange_id });
+    const exchange = await store.select({ kind: "exchange", exchangeId: receipt.exchange_id });
+    const { invocation_descriptor } = exchange;
     const version = invocation_descriptor.readiness.version.version;
     assert.equal(invocation_descriptor.integration.id, application);
     if (receipt.application) assert.equal(receipt.application.version, version);
@@ -103,7 +104,7 @@ export async function liveExchange(t, application, token, { prepareWorkspace } =
     const raw = await fs.readFile(store.tracePath(receipt.exchange_id));
     assert.equal(createHash("sha256").update(raw).digest("hex"), receipt.trace.sha256);
     const frames = raw.toString("utf8").trimEnd().split(/\r?\n/).map((line) => JSON.parse(line));
-    return { receipt, final, frames };
+    return { receipt, final, frames, exchange };
   } finally {
     await client.close();
   }

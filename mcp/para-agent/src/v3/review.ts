@@ -64,7 +64,8 @@ export function reviewRequest(root: string, sender: Endpoint, review: Review): R
     excerpt: { start, end, content: excerpt } };
   const { assignment_id, ...binding } = prior.binding;
   const fresh = mode === "reconstruction";
-  check(fresh || (prior.native && prior.session_relation !== "unverified" && prior.native_stop_confirmed),
+  check(fresh || (prior.native?.store_id && prior.native.turn_id &&
+    prior.session_relation !== "unverified" && prior.native_stop_confirmed),
     "RESUME_UNKNOWN", "Report lacks a verified native session");
   return { credential, intent: {
     ...base, operation: "continue", assignment_id, citations: [citation],
@@ -74,6 +75,6 @@ export function reviewRequest(root: string, sender: Endpoint, review: Review): R
     }) },
     continuation: fresh
       ? { mode, predecessor_session_id: binding.receiver.session_id }
-      : { mode, store_id: prior.native!.store_id, conversation_id: prior.native!.conversation_id },
+      : { mode, store_id: prior.native!.store_id!, conversation_id: prior.native!.conversation_id },
   } };
 }

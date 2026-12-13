@@ -77,6 +77,16 @@
       "path": "transcript-v3.test.js"
     },
     {
+      "id": "reconstruction",
+      "runner": "node-test",
+      "path": "reconstruction.test.js"
+    },
+    {
+      "id": "reconstruction-providers",
+      "runner": "node-test",
+      "path": "reconstruction-providers.test.js"
+    },
+    {
       "id": "assignment-service",
       "runner": "node-test",
       "path": "assignment-service.test.js"

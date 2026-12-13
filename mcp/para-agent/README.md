@@ -139,6 +139,59 @@ native sessions. Set `PARA_REVIEW_RECEIPT` to a new file path to save the test's
 reports, selected passage and observations without recovery secrets or raw streams.
 The test reserves the file before launching and leaves it empty if a later check fails.
 
+#### Independent assignment reader
+
+From the package directory, use the [local inspector](scripts/inspect-assignment.mjs)
+with a workspace containing a published v3 ledger. It runs as the workspace operator.
+It does not contact a model, open a native trace, acquire a writer lock or repair a tail.
+The public MCP still uses v2. A v2 console journal or pilot summary alone cannot supply
+the v3 acceptance and terminal rows.
+
+```nu
+let root = 'D:/path/to/workspace'
+let page = (node scripts/inspect-assignment.mjs $root | from json)
+let id = $page.result.items.0.exchange_id
+let refs = { op: references, exchange_id: $id, snapshot_id: $page.snapshot_id }
+node scripts/inspect-assignment.mjs $root ($refs | to json -r) | from json
+```
+
+Use a Node runtime supported by this package. Each invocation reads the current
+published prefix. Reuse the returned `snapshot_id` across calls. A changed snapshot
+returns `STALE_SNAPSHOT`. Restart pagination from the first page in that case.
+List queries take `offset` and `limit` (default 20, maximum 100) and return `total`
+and `next_offset`. Body queries take a UTF-8 byte `offset`, `maxBytes` (4 to 65536)
+and optional whole-body `sha256`. Supply a snapshot ID or a body digest on later pages.
+
+| Query `op` | Fields | Result |
+|---|---|---|
+| `list` | Optional `assignment_id` | Exchanges in acceptance order with authorship strength, delivery stages, session evidence, report and input metadata |
+| `references` | `exchange_id` | Acceptance citations followed by terminal claims, with phase-local indices, historical resolution and current availability |
+| `read` | `address` with workspace, ledger, exchange IDs and selector | A prompt, step or reply page. A local reference's `target` is an address |
+| `inputs`, `input` | `exchange_id`, plus `index` for a body | Supplied input metadata or exact bytes |
+| `quote` | `exchange_id`, `phase`, `index` | Stored excerpt on the citing exchange. For phase `diagnostic`, also pass `diagnostic` |
+| `diagnostics`, `rejected` | `exchange_id`, plus diagnostic index `diagnostic` for rejected claims | Validation codes and counts, or rejected assertions with declared and actual excerpt digests |
+| `omissions`, `omission` | `exchange_id`, plus `index` for a body | Trace gap codes and metadata or a detail page |
+| `compare` | Exchange IDs `earlier` and `later` in acceptance order | Changes in reports, replies, ordered inputs, quotations, evidence bases and session bindings |
+
+The [reader API](src/v3/reconstruction.ts) also accepts a complete exported prefix
+through `reconstruct(rows)`. Replay validates the rows and discards the temporary
+writer state. A local export can establish consistency but cannot prove its origin.
+For host-controlled access, pass a fixed array of allowed exchange IDs as the second
+argument to `reconstruct` or `openInvestigation`. Only grant an exchange when its
+prompt, inputs, stored quotations and diagnostic evidence may all be shared. An
+inaccessible target remains inaccessible even if the citing exchange quotes it.
+
+An unresolved citation stays unresolved at publication when a later reply appears.
+The reader compares bytes, without inferring an author's reasons or direction of
+influence. Inspect the challenge and both replies to evaluate a revision. A matching
+receiver binding alone cannot establish native continuity. Missing store or turn
+IDs are permitted only on unverified observations, which grant no resume right.
+
+Run the `reconstruction` and `reconstruction-providers` bounded suites separately.
+The opt-in `live-agy` and `live-codex` suites each spend one echo turn and check
+read-back of the public v2 evidence in a synthetic v3 envelope. Neither creates
+a persistent v3 agent session.
+
 ## Install
 
 From the para-agent directory, run the following with PowerShell 7 and `tar` available.

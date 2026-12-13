@@ -9,7 +9,8 @@ export type Observation = Omit<Terminal, "record_type" | "schema_version" | "led
   "acceptance_sha256" | "binding" | "exchange_index">;
 type Lease = ReturnType<ConversationGate["acquire"]>;
 
-function nativeKey(a: Acceptance, id: { store_id: string; conversation_id: string }) {
+function nativeKey(a: Acceptance, id: { store_id: string | null; conversation_id: string }) {
+  check(id.store_id, "NATIVE_INCOMPLETE", "An unscoped native identifier cannot be registered");
   return JSON.stringify([a.binding.application_id, id.store_id, id.conversation_id]);
 }
 
@@ -51,6 +52,7 @@ export class WorkspaceTranscript {
       else {
         check(row.record_type === "exchange", "ROW_ORDER", "Expected acceptance or terminal");
         const marker = rows[++i];
+        check(marker !== undefined, "MARKER_REQUIRED", "Terminal must be published with its marker");
         assertRow(marker);
         check(marker.record_type === "exchange_terminal", "MARKER_REQUIRED", "Terminal must be published with its marker");
         ledger.#publish(structuredClone(row), structuredClone(marker));
