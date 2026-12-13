@@ -29,6 +29,13 @@ MCP delegate handler
      -> ExchangeAssembler (pure projection seam)
      -> TranscriptStore
 
+MCP assignment_prepare / assignment_submit / assignment_status (host opt-in)
+  -> AssignmentService for admission, recovery and waiting
+     -> WorkspaceWriter / WorkspaceTranscript
+     -> Claude packet adapter
+MCP assignment_read
+  -> verified published workspace prefix / reconstruction
+
 MCP send/read/wait/run/exec
   -> Mux / capture
   -> Console Journal
@@ -68,10 +75,59 @@ The typecheck covers TypeScript and leaves the remaining JavaScript unchecked.
 ### Workspace transcript v3 experiment
 
 The [v3 registry](src/schemas/transcript-v3.schema.json) and [assembler](src/v3/assembler.ts)
-now back an internal [assignment service](src/v3/service.ts) with durable acceptance,
-independent waits and crash recovery. The public MCP still writes v2. The bounded
-v3 process tests use disposable stdio servers and a counting adapter. One separate
-opt-in experiment uses persistent Claude Code sessions.
+back the [assignment service](src/v3/service.ts) with durable acceptance, independent
+waits and crash recovery. The existing `delegate` and `scrutinize` tools keep their v2
+contracts. Bounded v3 process tests use disposable stdio servers and a counting adapter.
+
+#### Public assignment tools
+
+To enable the [four tools](src/assignment-tools.ts), set `PARA_ASSIGNMENT_CLAUDE` to the
+absolute path of the qualified Windows Claude executable in the trusted host launcher.
+Leave it unset to omit them. The launch workspace comes from `PARA_WORKSPACE_ROOT`
+or the server's working directory. Use this setting only for clients trusted to read
+the entire published v3 workspace and submit review packets to Claude. The shared
+workspace principal identifies that grant. Individual sender identity remains unknown.
+Access to these tools grants no operation for resuming a model's native history.
+
+For a fresh review, the calling agent runs the following sequence.
+
+1. Call `assignment_prepare` with `{"operation":"submit"}`. Keep the returned
+   `attempt` object unchanged before dispatch. Preparation is stateless. It creates
+   no ledger, sends no prompt and requires no credential entry. The caller retains
+   the reference across reconnects. The server keeps no separate prepared-attempt log.
+2. Call `assignment_submit` with that `attempt`, a `question` and an `evidence` string.
+   Each text field allows up to 65536 UTF-8 bytes. The receipt names the exchange
+   and assignment. A pending receipt means accepted work, with no promise of completion.
+3. Call `assignment_status` with the same `attempt` and optional `wait_ms` from 0 to
+   30000. This also works when the submit response was lost. On `ATTEMPT_UNAVAILABLE`
+   or `OWNER_BUSY`, acceptance remains unknown. Keep the reference. An exact resubmit
+   can take over after a writer exits. Changing the input conflicts. Changing the key
+   can dispatch new work. Check the returned status and any failure code.
+4. Call `assignment_read` with `{"query":{"op":"list"}}` to discover exchanges, or
+   use `{"query":{"op":"read","exchange_id":"…","selector":"reply"}}` for the reply.
+   Use `compare` with `earlier` and `later` exchange IDs in acceptance order.
+
+For a challenge, prepare a new attempt with operation `continue`. Add `challenge` to
+the submit arguments with the predecessor `exchange_id`, whole reply `sha256`, and a
+nonempty half-open byte range `[start, end)` of at most 65536 bytes on UTF-8 boundaries.
+The host includes those exact bytes in a fresh Claude session in the same assignment.
+It accepts no caller-selected executable, model, principal, sender or native session.
+
+The [MCP reader](src/assignment-read.ts) supports the [investigation queries](#independent-assignment-reader)
+below. For `read`, pass `exchange_id` and `selector` directly inside `query`. The host supplies
+the workspace and ledger IDs. List pages allow up to 20 items and body pages allow
+`maxBytes` from 4 to 8192. Pages can shrink to keep the compact JSON result under 48 KiB.
+Repeat the original query with the returned `next_cursor` as a top-level `cursor`.
+Continue until it is null. The cursor binds the query and offset to a verified ledger
+prefix across appends and reconnects. It carries no authority. Omit the cursor for a
+current view. If the prefix no longer verifies, reading stops.
+
+Run `pwsh -NoProfile -File ./tests/run.ps1 -Suite assignment-public` for bounded tests.
+The optional `-Live -Suite live-assignment-public` uses one signed-in Claude turn, then
+reopens through a second launcher with an unavailable executable to check recovery.
+Claude may retain the native session after the temporary workspace is removed.
+
+#### Ledger structure
 
 The [three-participant fixture](tests/fixtures/transcript-v3/interleaved.json) starts
 with A asking B a question. B cites that pending question when asking C. C's answer
@@ -180,7 +236,7 @@ The test reserves the file before launching and leaves it empty if a later check
 From the package directory, use the [local inspector](scripts/inspect-assignment.mjs)
 with a workspace containing a published v3 ledger. It runs as the workspace operator.
 It does not contact a model, open a native trace, acquire a writer lock or repair a tail.
-The public MCP still uses v2. A v2 console journal or pilot summary alone cannot supply
+The inspector reads the same ledger as `assignment_read`. A v2 console journal or pilot summary alone cannot supply
 the v3 acceptance and terminal rows.
 
 ```nu
@@ -362,6 +418,10 @@ Call `delegate` with `{"application":"agy","handle":"review","prompt":"Reply wit
 | `quarantine_status` | Read process-gate state and durable recovery notices for one exact application/handle lane; never mutates or creates a transcript |
 | `delegate` | Execute one exact prompt as a serialized, evidence-backed mediated turn; returns receiver reply plus bounded receipt |
 | `scrutinize` | Query exchange summaries, typed record projections, or an exact zero-based step without mutating the ledger |
+| `assignment_prepare` | Get a workspace and operation reference before sending work, when [assignments are enabled](#public-assignment-tools) |
+| `assignment_submit` | Submit or retry a fresh review or a reconstructed challenge |
+| `assignment_status` | Recover a receipt or wait for publication with the saved attempt |
+| `assignment_read` | Page through a verified v3 snapshot or compare published exchanges |
 | `skills` | List or fetch bundled agent guidance and its topic resources |
 
 A handle is a fully-qualified tmux target: `agent-foo:0.0` (`session:window.pane`).

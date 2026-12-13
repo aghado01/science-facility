@@ -189,6 +189,13 @@ function canonicalIdentityInput(label) {
 
 export const server = new McpServer({ name: "para-agent", version: "0.1.0" });
 
+// Host opt-in. Keep v3 and its schema registry off the ordinary v2 startup path.
+if (process.env.PARA_ASSIGNMENT_CLAUDE) {
+  const { registerAssignments } = await import("./assignment-tools.ts");
+  const { deferredClaudeProfile } = await import("./v3/claude-profile.ts");
+  registerAssignments(server, WORKSPACE_ROOT, deferredClaudeProfile(WORKSPACE_ROOT, process.env.PARA_ASSIGNMENT_CLAUDE));
+}
+
 // ---------------------------------------------------------------------------
 // Discovery
 // ---------------------------------------------------------------------------

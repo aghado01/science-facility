@@ -163,6 +163,28 @@ export function openInvestigation(root: string, allowed?: readonly string[]) {
   return snapshot && build(snapshot.rows(), allowed);
 }
 
+/**
+ * Reopen a workspace-wide historical page within today's verified publication.
+ * The row count alone cannot pin a view. Recompute its identity, and never
+ * expose a terminal without the adjacent marker that committed it.
+ */
+export function openPublishedView(root: string, pin?: { rows: number; snapshot_id: string }) {
+  const published = readPublished(root);
+  if (!published) {
+    check(!pin, "STALE_SNAPSHOT", "Publication is no longer available");
+    return null;
+  }
+  const rows = published.rows();
+  if (pin) {
+    check(Number.isSafeInteger(pin.rows) && pin.rows > 0 && pin.rows <= rows.length &&
+      rows[pin.rows - 1]?.record_type !== "exchange", "STALE_SNAPSHOT", "Invalid publication prefix");
+    rows.length = pin.rows;
+  }
+  const view = build(rows);
+  check(!pin || pin.snapshot_id === view.snapshot_id, "STALE_SNAPSHOT", "Publication prefix changed");
+  return Object.freeze({ ...view, rows: rows.length });
+}
+
 /** A caller-supplied export is validated for consistency. It has no live publication guarantee. */
 export function reconstruct(rows: readonly unknown[], allowed?: readonly string[]) {
   return build(WorkspaceTranscript.replay(rows).rows(), allowed);

@@ -1,8 +1,9 @@
 # Progressive Disclosure & Scrutiny
 
-There are two evidence stores. Do not merge them conceptually.
+Choose the evidence store for the operation that produced the record.
 
-- The mediated transcript contains only accepted `delegate` exchanges projected from correlated native events.
+- The v2 mediated transcript contains accepted `delegate` exchanges projected from correlated native events.
+- For v3 reviews, use `assignment_read` with `query` set to `{"op":"list"}`. Read a contribution with `op` set to `read`, its `exchange_id` and a `selector` of `prompt`, `reply` or a step number. Pass `next_cursor` as `cursor` beside the unchanged query to continue the same snapshot. Stop at null. Use `assignment_status` for the current receipt.
 - The Console Journal contains `run` turns and optional interactive capture. It cannot establish mediated exchange boundaries.
 
 ## Mediated transcript: `scrutinize`

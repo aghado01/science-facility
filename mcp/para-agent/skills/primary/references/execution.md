@@ -1,6 +1,18 @@
 # Execution Paths
 
-`para-agent` has three deliberately separate paths.
+## Recoverable packet reviews
+
+When the host advertises `assignment_prepare`, call it with operation `submit`.
+Keep the returned `attempt` unchanged. Call `assignment_submit` with that object,
+a `question` and an `evidence` string. This sends the packet to a tool-free Claude
+reviewer. Check `assignment_status` with the same attempt and optional `wait_ms`
+up to 30000. An unavailable receipt leaves acceptance unknown. Use the same attempt
+and identical input for retries. A new key may launch new work.
+
+To challenge a passage, prepare a fresh `continue` attempt and add `challenge`
+with the prior `exchange_id`, whole reply `sha256`, and UTF-8 byte offsets `start`
+inclusive and `end` exclusive. This reconstructs the selected evidence in a new
+native session. It preserves the assignment and cites the exact passage.
 
 ## Mediated turn: `delegate`
 

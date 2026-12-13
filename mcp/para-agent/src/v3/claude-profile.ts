@@ -47,8 +47,19 @@ function ensureFolder(dir: string) {
   check(lstatSync(dir).isDirectory(), "UNSAFE_ROUTE", "Expected a private workspace directory");
 }
 
+/** Reading or recovering an assignment must work even when the CLI is offline. */
+export function deferredClaudeProfile(root: string, executable: string): Adapter {
+  let profile: ReturnType<typeof claudeProfile> | undefined;
+  const get = () => profile ??= claudeProfile(root, executable);
+  return {
+    ready: intent => get().ready(intent),
+    reserveNative: (acceptance, ledger) => get().reserveNative(acceptance, ledger),
+    run: (acceptance, signal) => get().run(acceptance, signal),
+  };
+}
+
 /** Explicit trusted host opt-in for the packet experiment. No v2 config or shell overrides. */
-export function claudeProfile(root: string, executable: string): Adapter {
+export function claudeProfile(root: string, executable: string) {
   check(process.platform === "win32" && isAbsolute(executable) && process.env.USERPROFILE,
     "UNSUPPORTED_PROFILE", "The qualified Claude packet profile requires a Windows host binding");
   const binary = realpathSync.native(executable);
@@ -125,5 +136,5 @@ export function claudeProfile(root: string, executable: string): Adapter {
         return failed(error instanceof PersistedValidationError ? error.code : "CLAUDE_OUTPUT_INVALID");
       }
     },
-  };
+  } satisfies Adapter;
 }

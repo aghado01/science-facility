@@ -7,7 +7,8 @@ description: Coordinate persistent worker consoles and evidence-backed mediated 
 
 Choose the operation by the evidence you need:
 
-- Use `delegate` for one auditable prompt/reply turn through a verified structured-stream adapter. This is the only path that creates a mediated exchange. The transaction remains open through the receiver's complete terminal reply or outcome; the exchange commits before return-only MCP egress is constructed.
+- Use `delegate` for one auditable v2 prompt/reply turn through a verified structured-stream adapter. The exchange commits before the caller receives the outcome.
+- When available, use `assignment_prepare` and `assignment_submit` for a recoverable v3 packet review. Save the attempt before dispatch. Use `assignment_status` after a lost reply and `assignment_read` for evidence.
 - Use `quarantine_status` to inspect whether one exact application/handle lane is blocked and to read its bounded recovery evidence. It is strictly read-only.
 - Use `run` for byte-exact captured command output in a persistent shell pane. Its output belongs to the Console Journal, not the mediated transcript.
 - Use `send`, `wait`, and `read` for an interactive program or TUI. Screen stability is heuristic and never proves an agent turn completed.

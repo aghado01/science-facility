@@ -107,6 +107,11 @@
       "path": "assignment-process.test.js"
     },
     {
+      "id": "assignment-public",
+      "runner": "node-test",
+      "path": "assignment-public.test.js"
+    },
+    {
       "id": "conversation-gate",
       "runner": "node-test",
       "path": "conversation-gate.test.js"
@@ -178,6 +183,11 @@
     }
   ],
   "live": [
+    {
+      "id": "live-assignment-public",
+      "runner": "node-test",
+      "path": "live-assignment-public.test.js"
+    },
     {
       "id": "live-assignment-review",
       "runner": "node-test",

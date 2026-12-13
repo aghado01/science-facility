@@ -87,6 +87,9 @@ test("MCP tools serve delegation, scrutiny and console requests", async (t) => {
   try {
     const listed = await client.listTools();
     const tools = new Map(listed.tools.map((tool) => [tool.name, tool]));
+    const assignments = [...tools.keys()].filter(name => name.startsWith("assignment_")).sort();
+    assert.deepEqual(assignments, process.env.PARA_ASSIGNMENT_CLAUDE
+      ? ["assignment_prepare", "assignment_read", "assignment_status", "assignment_submit"] : []);
     for (const required of [
       "delegate", "quarantine_status", "scrutinize", "spawn", "send", "wait", "read", "run", "log", "body", "find", "cancel", "kill", "skills",
     ]) {

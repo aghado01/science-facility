@@ -1,6 +1,10 @@
 // Compile-only checks on the concrete exports consumers see. A function may
 // have a typed signature while leaking any through a nested result property.
 import type { McpServer, StdioServerTransport, z } from "../src/deps.ts";
+import type { infer as Infer } from "zod";
+import type { assignmentReceipt } from "../src/assignment-tools.ts";
+import type { readAssignment } from "../src/assignment-read.ts";
+import type { Receipt } from "../src/v3/protocol.ts";
 import type { ProcessNativeClient } from "../src/native-client.ts";
 import type { createSchemaValidator } from "../src/schema-validator.ts";
 import type { AssignmentService } from "../src/v3/service.ts";
@@ -14,6 +18,8 @@ type Native = Awaited<ReturnType<ProcessNativeClient["run"]>>;
 type Request = Parameters<ProcessNativeClient["run"]>[0];
 type Validator = ReturnType<typeof createSchemaValidator>;
 type Reader = NonNullable<ReturnType<typeof openInvestigation>>;
+type PublicReceipt = Infer<typeof assignmentReceipt>;
+type ReadArgs = Parameters<typeof readAssignment>[1];
 
 // Field names must match in both directions. Ajv and replay tests check the
 // values, required fields and relationships that a key comparison cannot.
@@ -27,6 +33,11 @@ export type LedgerFields = [
 ];
 
 export type BoundaryChecks = [
+  Assert<SameKeys<Receipt, PublicReceipt>>,
+  Assert<Receipt extends PublicReceipt ? true : false>,
+  Assert<PublicReceipt["status"] extends Receipt["status"] ? true : false>,
+  Assert<Concrete<ReadArgs["query"]["op"]>>,
+  Assert<Concrete<ReturnType<typeof readAssignment>["result"]>>,
   Assert<Concrete<typeof McpServer>>,
   Assert<Concrete<typeof StdioServerTransport>>,
   Assert<Concrete<typeof z>>,
