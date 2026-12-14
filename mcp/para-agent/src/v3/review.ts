@@ -3,6 +3,7 @@ import { sha256Utf8 } from "../schema-validation.js";
 import { AGY_MODEL, AGY_PROFILE } from "./agy.ts";
 import { MODEL } from "./claude.ts";
 import { PROFILE } from "./claude-profile.ts";
+import { CODEX_MODEL, CODEX_PROFILE } from "./codex.ts";
 import type { LedgerReader } from "./assembler.ts";
 import type { Credential, Request } from "./protocol.ts";
 import type { Citation, Content, Endpoint, Binding } from "./records.ts";
@@ -23,16 +24,18 @@ interface Challenge {
 const profiles = {
   claude: { participant: "reviewer", model: MODEL, profile: PROFILE },
   agy: { participant: "gemini", model: AGY_MODEL, profile: AGY_PROFILE },
+  codex: { participant: "codex-cli", model: CODEX_MODEL, profile: CODEX_PROFILE },
 };
 type Reviewer = keyof typeof profiles;
 
 function packetReviewer(binding: Binding) {
   const id = binding.application_id;
-  return (id === "claude" || id === "agy") && profiles[id].profile === binding.profile_id ? id : undefined;
+  return (id === "claude" || id === "agy" || id === "codex") && profiles[id].profile === binding.profile_id ? id : undefined;
 }
 
 export interface Review {
   credential: Credential;
+  deadline_ms?: number;
   reviewer?: Reviewer;
   resume_from?: string;
   question: string;
@@ -45,8 +48,11 @@ function targetBinding(reviewer: Reviewer, sender: Endpoint, session: string, co
     application_id: reviewer, profile_id: profiles[reviewer].profile, lane_id: session };
 }
 
-/** The second reviewer gets the first packet verbatim. No reply bytes enter the packet. */
-export function peerRequest(root: string, sender: Endpoint, credential: Credential, reviewer: Reviewer, peerOf: string): Request {
+const DEFAULT_DEADLINE_MS = 180_000;
+
+/** Each independent reviewer gets the original packet verbatim, without reply bytes. */
+export function peerRequest(root: string, sender: Endpoint, credential: Credential, reviewer: Reviewer, peerOf: string,
+  deadline_ms = DEFAULT_DEADLINE_MS): Request {
   const { ledger_id, workspace_id } = route(root);
   const source = readPublished(root)?.rows().find(row =>
     row.record_type === "exchange_acceptance" && row.exchange_id === peerOf);
@@ -57,7 +63,7 @@ export function peerRequest(root: string, sender: Endpoint, credential: Credenti
   return { credential, intent: {
     operation: "continue", assignment_id: source.binding.assignment_id,
     binding: targetBinding(reviewer, sender, session, source.binding.collaboration_id),
-    requested_model: profiles[reviewer].model, report: "terminal_answer", deadline_ms: 180_000,
+    requested_model: profiles[reviewer].model, report: "terminal_answer", deadline_ms,
     continuation: { mode: "fresh" }, inputs: source.inputs, prompt: source.prompt,
     citations: [{ relation: "cites", target: { workspace_id, ledger_id, exchange_id: peerOf, selector: "prompt" },
       target_sha256: source.prompt.sha256 }],
@@ -72,13 +78,15 @@ function resumeTarget(head: ReturnType<LedgerReader["summary"]> | undefined, rev
   sender: Endpoint, expectedHead?: string) {
   check(head && packetReviewer(head.binding) === reviewer && head.status === "completed" &&
     head.native?.store_id && head.session_relation !== "unverified" && head.native_stop_confirmed &&
-    (reviewer === "claude" ? head.native.turn_id : expectedHead && head.native.steps),
+    (reviewer === "agy" ? expectedHead && head.native.steps : head.native.turn_id &&
+      (reviewer === "claude" || expectedHead)),
     "RESUME_UNKNOWN", "Expected a verified native packet conversation");
   const { assignment_id, ...binding } = head.binding;
   const native = head.native;
   return { operation: "continue" as const, assignment_id, binding: { ...binding, sender },
     continuation: { mode: "native_resume" as const, store_id: head.native.store_id, conversation_id: native.conversation_id,
       ...(expectedHead && { expected_head: expectedHead }),
+      ...(reviewer === "codex" && native.turn_id && { expected_turn_id: native.turn_id }),
       ...(native.steps && { expected_input_step: native.steps.response + 1 }) } };
 }
 
@@ -92,7 +100,8 @@ export function reviewRequest(root: string, sender: Endpoint, review: Review): R
   const { ledger_id, workspace_id } = route(root);
   const session = semanticSha256(["packet-session-v1", ledger_id, challenge ? "continue" : "submit", credential.key]);
   const inputs = [content(evidence)];
-  const base = { requested_model: profiles[reviewer].model, report: "terminal_answer" as const, deadline_ms: 180_000, inputs };
+  const base = { requested_model: profiles[reviewer].model, report: "terminal_answer" as const,
+    deadline_ms: review.deadline_ms ?? DEFAULT_DEADLINE_MS, inputs };
   const prompt = question + "\n\nSupplied evidence\n" + evidence;
   if (!challenge) {
     if (review.resume_from) {

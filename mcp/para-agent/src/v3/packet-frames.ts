@@ -67,10 +67,11 @@ export interface PacketRun {
 }
 
 interface PacketResult {
-  provider: "CLAUDE" | "AGY";
+  provider: "CLAUDE" | "AGY" | "CODEX";
   frames: number;
   init: number;
   result: number;
+  usageFrame?: number;
   text: unknown;
   model: string;
   relation: Observation["session_relation"];
@@ -90,9 +91,9 @@ export function packetObservation(a: Acceptance, run: PacketRun, packet: PacketR
   const reply = Buffer.from(text, "utf8");
   const replySha256 = sha256(reply);
   const source = (frame_index: number) => ({ kind: "receiver_native" as const, trace_ref: run.relativeRef, frame_index });
-  const scope = provider === "CLAUDE" ? "claude_model_since_last_result" : "agy_result";
+  const scope = ({ CLAUDE: "claude_model_since_last_result", AGY: "agy_result", CODEX: "codex_turn" } as const)[provider];
   return {
-    ...tokenUsage(scope, source(packet.result), packet.counts),
+    ...tokenUsage(scope, source(packet.usageFrame ?? packet.result), packet.counts),
     exchange_end: run.endedAt,
     status: "completed",
     execution_generation: run.executionId,

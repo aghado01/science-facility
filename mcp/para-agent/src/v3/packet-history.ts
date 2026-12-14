@@ -1,13 +1,32 @@
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { semanticSha256 } from "../client-integration/semantic-json.js";
 import type { LedgerReader } from "./assembler.ts";
 import type { Acceptance } from "./records.ts";
 import { check } from "./validation.ts";
 
 interface HistoryProfile {
-  application: "agy" | "claude";
+  application: "agy" | "claude" | "codex";
   profile: string;
   model: string;
   store: string;
   owns(origin: Acceptance, conversation: string): boolean;
+}
+
+// For provider-assigned IDs the first workspace claims the conversation once.
+// Profiles supply their own proof material, including any native file identity.
+export function originReceipt(folder: string, store: string, id: string, proof: string, mode: "claim" | "check") {
+  const path = join(folder, semanticSha256([store, id]) + ".sha256");
+  try {
+    if (mode === "claim") mkdirSync(folder, { recursive: true, mode: 0o700 });
+    if (realpathSync.native(folder) !== folder) return false;
+    if (mode === "claim") {
+      writeFileSync(path, proof, { flag: "wx", mode: 0o600, flush: true });
+      return true;
+    }
+    const info = lstatSync(path);
+    return info.isFile() && info.nlink === 1 && info.size === proof.length && readFileSync(path, "utf8") === proof;
+  } catch { return false; }
 }
 
 /** Under the workspace writer, after retry recovery and before publishing a new turn. */
@@ -45,6 +64,6 @@ export function verifyPacketHistory(a: Acceptance, ledger: LedgerReader, profile
     head.binding.receiver.participant_id === b.receiver.participant_id && native &&
     (profile.application === "agy"
       ? native.steps && native.steps.response + 1 === requested.expected_input_step
-      : native.turn_id),
+      : native.turn_id && (profile.application !== "codex" || native.turn_id === requested.expected_turn_id)),
     "RESUME_UNKNOWN", "Resume requires a completed and verified native head");
 }

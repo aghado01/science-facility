@@ -47,7 +47,8 @@ export interface Citation {
 export type Continuation =
   | { mode: "fresh" }
   | { mode: "reconstruction"; predecessor_session_id: string }
-  | { mode: "native_resume"; store_id: string; conversation_id: string; expected_head?: string; expected_input_step?: number };
+  | { mode: "native_resume"; store_id: string; conversation_id: string; expected_head?: string;
+      expected_input_step?: number; expected_turn_id?: string };
 
 export interface Acceptance {
   record_type: "exchange_acceptance";
@@ -95,7 +96,7 @@ export interface Terminal {
   native?: { store_id: string | null; conversation_id: string; turn_id: string | null; source: RawTraceRef;
     steps?: { input: number; response: number; input_frame: number; response_frame: number } };
   model?: { id: string; source: RawTraceRef };
-  usage?: { scope: "claude_model_since_last_result" | "agy_result"; source: RawTraceRef;
+  usage?: { scope: "claude_model_since_last_result" | "agy_result" | "codex_turn"; source: RawTraceRef;
     tokens: Partial<Record<"input" | "output" | "thinking" | "cache_read" | "cache_creation" | "total", number>> };
   evidence: { before: Basis; after: Basis; tools: "observed" | "unavailable" };
   delivery: { events: { stage: "rendered" | "adapter_emitted" | "host_acknowledged" | "receiver_observed" | "model_visible";

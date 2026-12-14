@@ -194,9 +194,12 @@ if (process.env.PARA_ASSIGNMENT_CLAUDE) {
   const { registerAssignments } = await import("./assignment-tools.ts");
   const { deferredClaudeProfile } = await import("./v3/claude-profile.ts");
   const { deferredAgyProfile } = await import("./v3/agy-profile.ts");
+  const { deferredCodexProfile } = await import("./v3/codex-profile.ts");
   const agy = process.env.PARA_ASSIGNMENT_AGY;
+  const codex = process.env.PARA_ASSIGNMENT_CODEX;
   registerAssignments(server, WORKSPACE_ROOT, deferredClaudeProfile(WORKSPACE_ROOT, process.env.PARA_ASSIGNMENT_CLAUDE), {
     ...(agy && { agy: deferredAgyProfile(WORKSPACE_ROOT, agy) }),
+    ...(codex && { codex: deferredCodexProfile(WORKSPACE_ROOT, codex) }),
     sender: process.env.PARA_ASSIGNMENT_SENDER,
     resume: process.env.PARA_ASSIGNMENT_RESUME,
   });

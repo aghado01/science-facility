@@ -22,7 +22,9 @@ const challenge = z.object({
 }).strict().describe("Use a whole reply digest and nonempty half-open UTF-8 byte range to challenge or answer.");
 const submitInput = z.object({
   attempt,
-  reviewer: z.enum(["claude", "agy"]).optional(),
+  reviewer: z.enum(["claude", "agy", "codex"]).optional(),
+  deadline_ms: z.number().int().positive().max(2_147_483_647).optional()
+    .describe("Execution time limit in milliseconds. Defaults to 180000. Keep unchanged on exact retry."),
   question: z.string().min(1).max(65536).optional(),
   evidence: z.string().max(65536).optional(),
   peer_of: z.string().min(1).max(256).optional().describe("Continue with the other reviewer on this original exchange's exact packet. Omit question, evidence and challenge."),
@@ -62,6 +64,7 @@ const messages = new Map<string, string>([
   ["UNSUPPORTED_RESUME", "The launcher has not enabled native continuation for this reviewer."],
   ["RESUME_UNKNOWN", "Use a verified exchange from this reviewer in this assignment."],
   ["AGY_VERSION", "The configured AGY CLI does not match the qualified profile."],
+  ["CODEX_VERSION", "The configured Codex CLI does not match the qualified profile."],
   ["CLAUDE_VERSION", "The configured Claude CLI does not match the qualified profile."],
   ["UNSUPPORTED_PROFILE", "The host does not support this packet profile."],
   ["NO_PUBLICATION", "There is no published assignment transcript yet."],
@@ -94,15 +97,18 @@ async function respond<T extends object>(action: () => T | Promise<T>) {
 /** The trusted launcher grants workspace reads and review dispatch together.
  * The principal identifies that grant, never the sender of an individual turn. */
 export function registerAssignments(server: InstanceType<typeof McpServer>, workspace: string, adapter: Adapter,
-  options: { agy?: Adapter; sender?: string; resume?: string } = {}) {
+  options: { agy?: Adapter; codex?: Adapter; sender?: string; resume?: string } = {}) {
   const root = realpathSync.native(workspace);
   const grants = new Set(options.resume?.split(",").map(name => name.trim()));
-  const resumable = ["claude", "agy"].filter(name => grants.has(name) && (name !== "agy" || options.agy));
+  const profiles = new Map<string, Adapter>([["claude", adapter]]);
+  if (options.agy) profiles.set("agy", options.agy);
+  if (options.codex) profiles.set("codex", options.codex);
+  const resumable = [...profiles.keys()].filter(name => grants.has(name));
   const sender: Endpoint = options.sender ? { strength: "asserted", participant_id: options.sender } : { strength: "unknown" };
   const service = new AssignmentService(root, application => {
-    if (application === "claude") return adapter;
-    check(application === "agy" && options.agy, "UNSUPPORTED_PROFILE", "AGY is not configured");
-    return options.agy;
+    const target = profiles.get(application);
+    check(target, "UNSUPPORTED_PROFILE", "Reviewer is not configured");
+    return target;
   });
   function reference(input: Infer<typeof attempt>): AttemptReference {
     const { workspace_id } = route(root);
@@ -121,7 +127,9 @@ export function registerAssignments(server: InstanceType<typeof McpServer>, work
 
   server.registerTool("assignment_submit", {
     description: "Send question and evidence (65536 UTF-8 bytes each) to Claude Opus by default. " +
-      (options.agy ? "Use reviewer agy for Gemini Neon. To repeat an initial packet independently use peer_of and reviewer only with a continue attempt. " : "") +
+      (options.agy ? "Use reviewer agy for Gemini Neon. " : "") +
+      (options.codex ? "Use reviewer codex for an independent Codex CLI Astra thread. " : "") +
+      (profiles.size > 1 ? "For an independent review use a continue attempt with peer_of and reviewer, omitting question and evidence. " : "") +
       "To challenge or answer, continue with a reviewer, question, evidence and a challenge range. " +
       (resumable.length ? "For a native follow-up use continue with resume_from, question and evidence. Enabled for " +
         resumable.join(", ") + ". " : "Fresh sessions only. ") +
@@ -129,12 +137,12 @@ export function registerAssignments(server: InstanceType<typeof McpServer>, work
     inputSchema: submitInput,
     outputSchema: assignmentReceipt,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  }, ({ attempt, question, evidence, challenge, reviewer, peer_of, resume_from }, { signal }) => respond(() => {
+  }, ({ attempt, question, evidence, challenge, reviewer, peer_of, resume_from, deadline_ms }, { signal }) => respond(() => {
     const ref = reference(attempt);
     if (peer_of) {
       check(ref.operation === "continue" && reviewer && question === undefined && evidence === undefined &&
         !challenge && !resume_from, "INVALID_PEER", "Expected only a peer review target");
-      return service.submit(peerRequest(root, sender, ref.credential, reviewer, peer_of), signal);
+      return service.submit(peerRequest(root, sender, ref.credential, reviewer, peer_of, deadline_ms), signal);
     }
     check(question && question.trim() && evidence !== undefined &&
       [question, evidence].every(text => text.isWellFormed() && Buffer.byteLength(text) <= 65536),
@@ -146,6 +154,7 @@ export function registerAssignments(server: InstanceType<typeof McpServer>, work
       "UNSUPPORTED_RESUME", "Native continuation unavailable");
     const request = reviewRequest(root, sender, {
       credential: ref.credential, question, evidence, ...(reviewer && { reviewer }),
+      ...(deadline_ms !== undefined && { deadline_ms }),
       ...(resume_from && { resume_from }),
       ...(challenge && { challenge: { exchange_id: challenge.exchange_id, sha256: challenge.sha256,
         start: challenge.start, end: challenge.end, relation: challenge.relation ?? "challenges",

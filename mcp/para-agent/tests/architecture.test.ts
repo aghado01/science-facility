@@ -40,6 +40,7 @@ test("v3 readers and assignment services stay independent of execution backends"
       "node:child_process", "mux.js", "native-client.ts", "deps.ts", "index.js",
       "v3/claude-profile.ts", "v3/claude.ts", "v3/review.ts",
       "v3/agy-profile.ts", "v3/agy.ts", "v3/packet-profile.ts", "v3/packet-frames.ts",
+      "v3/codex-profile.ts", "v3/codex.ts", "v3/packet-history.ts",
     ]) {
       assert.ok(!loaded.has(target), `Core depends on an execution or hosting detail: ${target}`);
     }

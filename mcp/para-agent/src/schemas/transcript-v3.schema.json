@@ -152,6 +152,7 @@
             "mode": { "const": "native_resume" },
             "expected_head": { "$ref": "#/$defs/identifier" },
             "expected_input_step": { "$ref": "#/$defs/positiveSafeInteger" },
+            "expected_turn_id": { "$ref": "#/$defs/identifier" },
             "store_id": { "$ref": "#/$defs/identifier" },
             "conversation_id": { "$ref": "#/$defs/identifier" }
           }
@@ -256,7 +257,7 @@
     "usage": {
       "type": "object", "additionalProperties": false, "required": ["scope", "source", "tokens"],
       "properties": {
-        "scope": { "enum": ["claude_model_since_last_result", "agy_result"] },
+        "scope": { "enum": ["claude_model_since_last_result", "agy_result", "codex_turn"] },
         "source": { "$ref": "#/$defs/rawTraceRef" },
         "tokens": {
           "type": "object", "minProperties": 1,

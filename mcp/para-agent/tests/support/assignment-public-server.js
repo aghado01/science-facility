@@ -42,6 +42,19 @@ registerAssignments(server, root, {
   },
 }, mode === "cross" ? {
   sender: "codex",
+  resume: "codex",
+  codex: {
+    async ready() {},
+    reserveNative() {},
+    async run(a) {
+      appendFileSync(join(root, "launches"), a.exchange_id + "\n");
+      const obs = completion(a);
+      if (a.continuation.mode === "native_resume") obs.session_relation = "resume_observed";
+      obs.model = { id: a.requested_model, source: obs.native.source };
+      obs.usage = { scope: "codex_turn", source: obs.model.source, tokens: { output: 7 } };
+      return obs;
+    },
+  },
   agy: {
     async ready() {},
     async run(a) {

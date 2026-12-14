@@ -1,8 +1,8 @@
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { semanticSha256 } from "../client-integration/semantic-json.js";
 import { agyArgs, agyObservation, AGY_CONVERSATION, AGY_MODEL, AGY_PROFILE, AGY_VERSION } from "./agy.ts";
-import { verifyPacketHistory } from "./packet-history.ts";
+import { originReceipt, verifyPacketHistory } from "./packet-history.ts";
 import { packetProfile } from "./packet-profile.ts";
 import type { Adapter } from "./protocol.ts";
 import type { Acceptance } from "./records.ts";
@@ -26,15 +26,7 @@ function nativeStore(home: string) {
       const db = lstatSync(join(directory, id + ".db"), { bigint: true });
       if (!db.isFile() || db.nlink !== 1n) return false;
       const proof = semanticSha256(["agy-origin-v1", store, id, String(db.dev), String(db.ino), String(db.birthtimeNs), a]);
-      const path = join(folder, semanticSha256([store, id]) + ".sha256");
-      if (mode === "claim") mkdirSync(folder, { recursive: true, mode: 0o700 });
-      if (realpathSync.native(folder) !== folder) return false;
-      if (mode === "claim") {
-        writeFileSync(path, proof, { flag: "wx", mode: 0o600, flush: true });
-        return true;
-      }
-      const info = lstatSync(path);
-      return info.isFile() && info.nlink === 1 && info.size === proof.length && readFileSync(path, "utf8") === proof;
+      return originReceipt(folder, store, id, proof, mode);
     } catch {
       return false;
     }

@@ -84,6 +84,12 @@ export function assertTerminal(a: Acceptance, row: Terminal, index: number) {
       "NATIVE_INCOMPLETE", "Invalid AGY native step range or trace coordinates");
   }
   if (native && relation !== "unverified") {
+    if (a.binding.application_id === "codex") {
+      check(a.native_lease_generation && a.native_lease_generation === a.writer_generation &&
+        status === "completed" && row.native_stop_confirmed && row.model && row.model.id === a.requested_model &&
+        (mode.mode !== "native_resume" || (mode.expected_turn_id && mode.expected_turn_id !== native.turn_id)),
+        "NATIVE_INCOMPLETE", "Expected a new completed Codex turn on the reserved profile");
+    }
     const expected = mode.mode === "native_resume" ? mode.expected_input_step : 0;
     const qualified = a.binding.application_id === "agy"
       ? steps && steps.input === expected && a.native_lease_generation === a.writer_generation &&
@@ -104,9 +110,10 @@ export function assertTerminal(a: Acceptance, row: Terminal, index: number) {
     "TERMINAL_OUTCOME_INVALID", "Completion needs native evidence and execution, other outcomes need a failure code");
   assertExchangeEvidence({ ...row, native: native ? { receiver: native } : {} }, start, end, row.records);
   if (row.usage) {
-    check(native && isDeepStrictEqual(row.usage.source, native.source) &&
-      row.binding.application_id === (row.usage.scope === "agy_result" ? "agy" : "claude"),
-      "USAGE_SOURCE_INVALID", "Usage must refer to the provider's result frame");
+    const app = { agy_result: "agy", claude_model_since_last_result: "claude", codex_turn: "codex" }[row.usage.scope];
+    const origin = app === "codex" ? row.model?.source : native?.source;
+    check(native && origin && isDeepStrictEqual(row.usage.source, origin) && row.binding.application_id === app,
+      "USAGE_SOURCE_INVALID", "Usage must refer to the provider's observed usage frame");
   }
   const final = row.records.at(-1);
   const required = status === "completed" && a.report === "terminal_answer";

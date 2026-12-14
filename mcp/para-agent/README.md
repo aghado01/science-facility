@@ -32,7 +32,7 @@ MCP delegate handler
 MCP assignment_prepare / assignment_submit / assignment_status (host opt-in)
   -> AssignmentService for admission, recovery and waiting
      -> WorkspaceWriter / WorkspaceTranscript
-     -> Claude or AGY packet adapter
+     -> Claude, AGY or Codex packet adapter
 MCP assignment_read / assignment_export
   -> verified published workspace prefix / reconstruction
 
@@ -91,8 +91,9 @@ principal identifies that grant. The host can add the following options.
 | Launcher variable | Effect |
 | --- | --- |
 | `PARA_ASSIGNMENT_AGY` | Absolute AGY executable for fresh Gemini reviews |
+| `PARA_ASSIGNMENT_CODEX` | Absolute Codex CLI executable for independent Astra reviews |
 | `PARA_ASSIGNMENT_SENDER` | Stable application label for new turns, recorded as asserted. Omit for unknown. Keep the label fixed for exact retries. |
-| `PARA_ASSIGNMENT_RESUME` | Allow native continuation for `agy`, `claude` or `claude,agy`. Off by default. Each selected reviewer also needs its executable binding. |
+| `PARA_ASSIGNMENT_RESUME` | Comma-separated subset of `claude,agy,codex` for native continuation. Off by default. Bind each selected reviewer separately. |
 
 For a fresh review, the calling agent runs the following sequence.
 
@@ -101,11 +102,16 @@ For a fresh review, the calling agent runs the following sequence.
    no ledger, sends no prompt and requires no credential entry. The caller retains
    the reference across reconnects. The server keeps no separate prepared-attempt log.
 2. Call `assignment_submit` with that `attempt`, a `question` and an `evidence` string.
-   Choose `reviewer` of `claude` (default) or `agy` if configured. Each text
+   Choose `reviewer` of `claude` (default), `agy` or `codex` if configured. Each text
    field allows up to 65536 UTF-8 bytes. The receipt names the exchange
    and assignment. A pending receipt means accepted work, with no promise of completion.
+   Optional `deadline_ms` sets the execution limit for this attempt, including
+   peer reviews and follow-ups. The default is 180000. Keep it unchanged for
+   retries. A timed-out attempt remains in the record. Starting another attempt
+   can consume additional quota even when the first produced no final answer.
 3. Call `assignment_status` with the same `attempt` and optional `wait_ms` from 0 to
-   30000. This also works when the submit response was lost. On `ATTEMPT_UNAVAILABLE`
+   30000. This wait does not change the execution deadline. Status also works
+   when the submit response was lost. On `ATTEMPT_UNAVAILABLE`
    or `OWNER_BUSY`, acceptance remains unknown. Keep the reference. An exact resubmit
    can take over after a writer exits. Changing the input conflicts. Changing the key
    can dispatch new work. Check the returned status and any failure code.
@@ -119,7 +125,8 @@ For each additional turn prepare a new attempt with operation `continue`.
 
 - For an independent second opinion, submit only the attempt, the other
   `reviewer` and `peer_of` set to the initial exchange ID. The host sends
-  the original packet verbatim. The second reviewer receives no first reply.
+  the original packet verbatim. Repeat with the same initial exchange for
+  a third reviewer. None of these packets includes a peer reply.
 - To quote another turn, submit a question, evidence, explicit reviewer and
   `challenge` containing the source `exchange_id`, whole reply `sha256` and a
   nonempty half-open range `[start, end)` of at most 65536 bytes on UTF-8 boundaries.
@@ -155,7 +162,13 @@ same answer packet and reopens the transcript through an offline client.
 The optional `-Live -Suite live-assignment-agy` spends three Gemini turns.
 It seeds a random label, asks the same question in another conversation and
 in the original conversation after restart, and checks offline recovery.
-AGY can retain native histories and their local origin receipts after these tests.
+The optional `-Live -Suite live-assignment-codex` runs the same control with
+three Astra turns. The `live-assignment-triad` suite spends two turns per
+reviewer on a compression problem with an eight-minute limit per turn.
+It restarts the MCP server between the
+independent reviews and cyclic peer challenges, then reopens offline. Set
+`PARA_TRIAD_WORKSPACE` to a new absolute directory to retain that ledger.
+Providers can retain native histories and local origin receipts after the tests.
 
 #### Markdown transcripts
 
@@ -289,8 +302,27 @@ or reset leaves a valid final answer readable with unverified continuity and
 blocks further native dispatch on the lane. External activity can be detected
 only after dispatch. A verified resume does not establish complete context retention.
 
+The [Codex profile](src/v3/codex.ts) pins Windows Codex CLI 0.177.1,
+`gpt-6.3-astra` at medium effort. A fresh stdio app-server process runs
+each exchange. The receiver is `codex-cli`, distinct from a desktop sender
+named `codex`. The handshake checks the read-only sandbox and disables
+inherited MCP servers for this thread before writing the prompt. Interactive
+requests, tool items and reroutes invalidate the review. This is a local
+reviewer profile, without a guarantee of identical provider system context.
+
+For Codex a create-only digest under `%USERPROFILE%\.codex\para-agent\codex-origins`
+binds the thread to its origin. Before sending a follow-up the service checks
+both the ledger head and the latest completed native turn ID. Manual CLI use
+can still race this check. A verified answer requires the same thread and
+turn throughout, an exact prompt echo, one final answer, successful completion
+and model evidence from that turn's native usage record. The adapter examines
+only the last 4 MiB of the specific rollout under the default Codex sessions
+directory. Missing model evidence fails the exchange. The partial trace keeps
+selected evidence and excludes configuration, earlier turns and private deltas.
+
 The reader exposes reported token counts per exchange when available. Claude
-reports per-model counts since the last result and AGY reports result-level counts.
+reports per-model counts since the last result, AGY reports result-level counts
+and Codex reports native turn counts.
 Missing categories are unknown. Categories may overlap.
 
 For Claude the service mints each fresh native target from the workspace ledger, exchange and

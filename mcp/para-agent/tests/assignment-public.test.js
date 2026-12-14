@@ -86,10 +86,11 @@ test("independent reviewers share a packet and quote each other without sharing 
   const schemas = await loadSchemas(client);
   const prepare = async (operation = "continue") => (await ok(client, schemas, "assignment_prepare", { operation })).attempt;
   const first = await complete(client, schemas, { attempt: await prepare("submit"), question: "Read", evidence: "graph 🧪" });
-  const peer = { attempt: await prepare(), peer_of: first.exchange_id, reviewer: "agy" };
+  const peer = { attempt: await prepare(), peer_of: first.exchange_id, reviewer: "agy", deadline_ms: 480000 };
   await expectError(client, "assignment_submit", { ...peer, reviewer: "claude" }, "INVALID_PEER");
   await expectError(client, "assignment_submit", { ...peer, evidence: "changed" }, "INVALID_PEER");
   const second = await complete(client, schemas, peer);
+  await expectError(client, "assignment_submit", { ...peer, deadline_ms: 180000 }, "IDEMPOTENCY_CONFLICT");
   assert.deepEqual(await complete(client, schemas, peer), second);
   const reply = (await ok(client, schemas, "assignment_read", {
     query: { op: "read", exchange_id: second.exchange_id, selector: "reply" },
@@ -116,11 +117,44 @@ test("independent reviewers share a packet and quote each other without sharing 
     .filter(row => row.record_type === "exchange_acceptance");
   assert.deepEqual(a.prompt, b.prompt);
   assert.deepEqual(a.inputs, b.inputs);
+  assert.equal(a.deadline_ms, 180000);
+  assert.equal(b.deadline_ms, 480000);
   assert.equal(b.native_lease_generation, undefined);
   assert.equal(new Set([a,b,c].map(r => r.binding.receiver.session_id)).size, 3);
   assert.equal(c.citations[0].excerpt.content.text, reply.text);
   assert.equal(c.continuation.predecessor_session_id, a.binding.receiver.session_id);
   assert.equal(readLaunches(root).length, 3);
+});
+
+test("Codex Desktop can request a separate CLI review and resume only its latest turn", async t => {
+  const root = workspace(t);
+  const client = await connectPublic(t, root, "cross");
+  const schemas = await loadSchemas(client);
+  const prepare = async operation => (await ok(client, schemas, "assignment_prepare", { operation })).attempt;
+  const packet = { reviewer: "codex", question: "Check", evidence: "first", deadline_ms: 240000 };
+  const attempt = await prepare("submit");
+  for (const deadline_ms of [0, -1, 1.5, 2147483648]) {
+    await assertRejected(client, "assignment_submit", { ...packet, attempt, deadline_ms });
+  }
+  const first = await complete(client, schemas, { ...packet, attempt });
+  await expectError(client, "assignment_submit", { ...packet, attempt, deadline_ms: 180000 }, "IDEMPOTENCY_CONFLICT");
+  const follow = { ...packet, attempt: await prepare("continue"), resume_from: first.exchange_id, evidence: "next" };
+  const next = await complete(client, schemas, follow);
+  assert.deepEqual(await complete(client, schemas, follow), next);
+  await expectError(client, "assignment_submit", { ...follow, attempt: await prepare("continue") }, "HEAD_ADVANCED");
+  const { result: { items: [a, b] } } = await ok(client, schemas, "assignment_read", { query: { op: "list" } });
+  assert.equal(a.binding.sender.participant_id, "codex");
+  assert.equal(a.binding.receiver.participant_id, "codex-cli");
+  assert.equal(b.session_relation, "resume_observed");
+  assert.equal(b.expected_head, a.exchange_id);
+  assert.equal(b.expected_turn_id, a.native_session.turn_id);
+  assert.notEqual(b.native_session.turn_id, a.native_session.turn_id);
+  assert.deepEqual(b.usage, { scope: "codex_turn", tokens: { output: 7 } });
+  const output = await ok(client, schemas, "assignment_export", {});
+  const text = readFileSync(output.path, "utf8");
+  assert.match(text, /@codex` \(asserted\)/);
+  assert.equal(new Set(text.match(/@codex-cli\/gpt-6\.3-astra#[a-f0-9]+/g)).size, 1);
+  assert.equal(readLaunches(root).length, 2);
 });
 
 test("dropped submit response recovers via peer without duplicate dispatch", async t => {

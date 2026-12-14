@@ -97,6 +97,11 @@
       "path": "assignment-service.test.js"
     },
     {
+      "id": "assignment-codex",
+      "runner": "node-test",
+      "path": "assignment-codex.test.js"
+    },
+    {
       "id": "assignment-agy",
       "runner": "node-test",
       "path": "assignment-agy.test.js"
@@ -193,6 +198,16 @@
     }
   ],
   "live": [
+    {
+      "id": "live-assignment-triad",
+      "runner": "node-test",
+      "path": "live-assignment-triad.test.js"
+    },
+    {
+      "id": "live-assignment-codex",
+      "runner": "node-test",
+      "path": "live-assignment-codex.test.js"
+    },
     {
       "id": "live-assignment-agy",
       "runner": "node-test",

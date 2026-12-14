@@ -20,6 +20,16 @@ export interface NativeStreamMeta {
 
 export type NativeStreamCallback = (chunk: Buffer, meta: NativeStreamMeta) => void;
 
+/** A request/response protocol may need a handshake before writing the actual prompt. */
+export interface NativeChannel {
+  send(bytes: Buffer, carriesPrompt?: boolean): void;
+  end(): void;
+}
+export interface NativeDialog {
+  start(channel: NativeChannel): void;
+  receive(chunk: Buffer): void;
+}
+
 export interface NativeRunOptions {
   readonly timeoutMs?: number | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -28,6 +38,7 @@ export interface NativeRunOptions {
 }
 
 interface NativeProcessFields extends NativeRunOptions {
+  readonly dialog?: NativeDialog;
   readonly executable: string;
   readonly args: readonly string[];
   /** Overrides the reported prompt size when the prompt does not travel on stdin. */
@@ -345,6 +356,7 @@ export class ProcessNativeClient {
       let observationIndex = 0;
       let spawned = false;
       let promptWriteCompleted = false;
+      let promptSent = false;
       let promptWriteCompletedAt: string | null = null;
       let forced: { outcome: NativeTerminationReason; error: unknown } | null = null;
       let settled = false;
@@ -453,9 +465,12 @@ export class ProcessNativeClient {
         observed[stream] += raw.length;
         const index = observationIndex++;
 
-        if (!forced && callback) {
+        const dialog = stream === "stdout" ? request.dialog : undefined;
+        if (dialog && observed.stdout + observed.stderr > this.maxBufferBytes) requestTermination("max_buffer");
+        if (!forced && (callback || dialog)) {
           try {
-            callback(raw, {
+            dialog?.receive(raw);
+            callback?.(raw, {
               index,
               stream,
               streamOffset,
@@ -482,14 +497,35 @@ export class ProcessNativeClient {
 
       child.once("spawn", () => {
         spawned = true;
-        child.stdin.once("finish", () => {
+        const markPrompt = () => {
           promptWriteCompleted = true;
           promptWriteCompletedAt = new Date().toISOString();
-        });
+        };
         child.stdin.once("error", (error) => {
           requestTermination("write_failed", error);
         });
-        child.stdin.end(promptBuffer);
+        if (!request.dialog) {
+          child.stdin.once("finish", markPrompt);
+          child.stdin.end(promptBuffer);
+          return;
+        }
+        if (forced || settled) return;
+        try {
+          request.dialog.start({
+            send(bytes, carriesPrompt = false) {
+              if (forced || settled || signal?.aborted) return;
+              if (carriesPrompt && promptSent) throw new Error("Repeated prompt write");
+              if (carriesPrompt) promptSent = true;
+              child.stdin.write(bytes, error => {
+                if (error) requestTermination("write_failed", error);
+                else if (carriesPrompt) markPrompt();
+              });
+            },
+            end: () => child.stdin.end(),
+          });
+        } catch (error) {
+          requestTermination("callback_failed", error);
+        }
       });
 
       child.once("error", (error) => {

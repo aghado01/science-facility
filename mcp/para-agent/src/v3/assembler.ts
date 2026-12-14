@@ -108,6 +108,13 @@ export class WorkspaceTranscript {
             last.binding.assignment_id === assignment_id && last.native.steps.response + 1 === continuation.expected_input_step,
             "RESUME_UNKNOWN", "Step expectation must follow a verified AGY head");
         }
+        if (application_id === "codex" || continuation.expected_turn_id !== undefined) {
+          const head = continuation.expected_head && this.#entries.get(continuation.expected_head)?.terminal;
+          check(application_id === "codex" && head && head.status === "completed" && head.native_stop_confirmed &&
+            head.session_relation !== "unverified" && head.binding.assignment_id === assignment_id &&
+            continuation.expected_turn_id && head.native?.turn_id === continuation.expected_turn_id,
+            "RESUME_UNKNOWN", "Codex must continue from the accepted native turn");
+        }
       } else {
         check(!this.#sessions.has(session), "SESSION_REUSE", "Fresh work requires a new session");
       }
