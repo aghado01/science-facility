@@ -21,6 +21,7 @@ export interface ExchangeDescription {
   binding: Binding;
   requested_mode: Continuation["mode"];
   expected_head?: string;
+  expected_input_step?: number;
   usage?: Omit<NonNullable<Terminal["usage"]>, "source">;
   predecessor_session_id: string | null;
   session_relation: Terminal["session_relation"] | null;
@@ -191,6 +192,8 @@ export function describeExchange(entry: Entry): ExchangeDescription {
     requested_mode: projected.requested_mode,
     ...(acceptance.continuation.mode === "native_resume" && acceptance.continuation.expected_head &&
       { expected_head: acceptance.continuation.expected_head }),
+    ...(acceptance.continuation.mode === "native_resume" && acceptance.continuation.expected_input_step !== undefined &&
+      { expected_input_step: acceptance.continuation.expected_input_step }),
     ...(terminal?.usage && { usage: { scope: terminal.usage.scope, tokens: { ...terminal.usage.tokens } } }),
     predecessor_session_id:
       acceptance.continuation.mode === "reconstruction" ? acceptance.continuation.predecessor_session_id : null,
@@ -202,6 +205,7 @@ export function describeExchange(entry: Entry): ExchangeDescription {
           store_id: projected.native.store_id,
           conversation_id: projected.native.conversation_id,
           turn_id: projected.native.turn_id,
+          ...(projected.native.steps && { steps: projected.native.steps }),
         }
       : null,
     prompt_sha256: projected.prompt_sha256,

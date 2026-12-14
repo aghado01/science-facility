@@ -92,7 +92,7 @@ principal identifies that grant. The host can add the following options.
 | --- | --- |
 | `PARA_ASSIGNMENT_AGY` | Absolute AGY executable for fresh Gemini reviews |
 | `PARA_ASSIGNMENT_SENDER` | Stable application label for new turns, recorded as asserted. Omit for unknown. Keep the label fixed for exact retries. |
-| `PARA_ASSIGNMENT_RESUME=claude` | Authorize this host to resume verified Claude packet histories within their assignments. Off by default. |
+| `PARA_ASSIGNMENT_RESUME` | Allow native continuation for `agy`, `claude` or `claude,agy`. Off by default. Each selected reviewer also needs its executable binding. |
 
 For a fresh review, the calling agent runs the following sequence.
 
@@ -126,8 +126,11 @@ For each additional turn prepare a new attempt with operation `continue`.
   Its `relation` defaults to `challenges`. Use `answers` to reply to a critique.
   Optional `challenge.context_from` includes the selected reviewer's own
   earlier report in this assignment, up to 65536 bytes.
-- A challenge normally starts a new session. To resume Claude when authorized,
-  add top-level `resume_from` with the latest exchange ID in that Claude session.
+- A challenge normally starts a new session. For a native follow-up submit the
+  `continue` attempt, `reviewer`, `question`, `evidence` (possibly empty)
+  and `resume_from` with the latest exchange ID in that reviewer's session.
+  Without a `challenge`, the host sends only the new question and evidence.
+  Add a `challenge` if a specific quote is also needed.
   This can differ from the quoted exchange. The writer checks the expected
   head before admission. On `HEAD_ADVANCED`, read the newer exchanges first.
   Exact retries recover the original receipt. Callers cannot supply a native
@@ -149,6 +152,10 @@ Claude may retain the native session after the temporary workspace is removed.
 The optional `-Live -Suite live-assignment-cross` uses four Claude and two
 AGY turns. It compares a Claude resume with two fresh reconstructions of the
 same answer packet and reopens the transcript through an offline client.
+The optional `-Live -Suite live-assignment-agy` spends three Gemini turns.
+It seeds a random label, asks the same question in another conversation and
+in the original conversation after restart, and checks offline recovery.
+AGY can retain native histories and their local origin receipts after these tests.
 
 #### Markdown transcripts
 
@@ -266,7 +273,22 @@ the local user's default Claude store. The ordinary v2 delegate keeps its existi
 The [AGY profile](src/v3/agy.ts) pins Windows AGY 1.5.30, Gemini 4 Neon High,
 high effort, sandbox and strict tool permissions. It checks the reported model,
 conversation IDs and successful final result, rejecting observed tool events.
-AGY conversation IDs provide attribution. Native continuity remains unverified.
+AGY assigns the conversation UUID during execution. On a verified first turn
+starting at step zero, the host stores a create-only, 64-byte digest under
+`%USERPROFILE%\.gemini\para-agent\agy-origins`. The digest binds the acceptance
+to the native store, UUID and database file identity. No database content is read.
+If the store or receipt is unavailable, the fresh answer remains readable.
+Earlier unverified histories cannot be resumed.
+
+For continuation the writer checks the origin receipt, assignment, session,
+model and latest accepted head before passing `--conversation <UUID>` to AGY.
+The input must immediately follow the last observed response. Repeated updates
+at a step must agree on type, and the steps must be contiguous through the
+completed response. AGY provides step indices and no native turn UUID. A gap
+or reset leaves a valid final answer readable with unverified continuity and
+blocks further native dispatch on the lane. External activity can be detected
+only after dispatch. A verified resume does not establish complete context retention.
+
 The reader exposes reported token counts per exchange when available. Claude
 reports per-model counts since the last result and AGY reports result-level counts.
 Missing categories are unknown. Categories may overlap.
@@ -337,8 +359,9 @@ inaccessible target remains inaccessible even if the citing exchange quotes it.
 An unresolved citation stays unresolved at publication when a later reply appears.
 The reader compares bytes, without inferring an author's reasons or direction of
 influence. Inspect the challenge and both replies to evaluate a revision. A matching
-receiver binding alone cannot establish native continuity. Missing store or turn
-IDs are permitted only on unverified observations, which grant no resume right.
+receiver binding alone cannot establish native continuity. A scoped store and
+provider-specific evidence are required. AGY uses native step coordinates and
+keeps `turn_id` null. Unverified observations grant no resume right.
 
 Run the `reconstruction` and `reconstruction-providers` bounded suites separately.
 The opt-in `live-agy` and `live-codex` suites each spend one echo turn and check

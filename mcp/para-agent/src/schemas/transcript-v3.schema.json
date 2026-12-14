@@ -151,6 +151,7 @@
           "properties": {
             "mode": { "const": "native_resume" },
             "expected_head": { "$ref": "#/$defs/identifier" },
+            "expected_input_step": { "$ref": "#/$defs/positiveSafeInteger" },
             "store_id": { "$ref": "#/$defs/identifier" },
             "conversation_id": { "$ref": "#/$defs/identifier" }
           }
@@ -230,6 +231,16 @@
         "store_id": { "oneOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }] },
         "conversation_id": { "$ref": "#/$defs/identifier" },
         "turn_id": { "oneOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }] },
+        "steps": {
+          "type": "object", "additionalProperties": false,
+          "required": ["input", "response", "input_frame", "response_frame"],
+          "properties": {
+            "input": { "$ref": "#/$defs/safeInteger" },
+            "response": { "$ref": "#/$defs/positiveSafeInteger" },
+            "input_frame": { "$ref": "#/$defs/positiveSafeInteger" },
+            "response_frame": { "$ref": "#/$defs/positiveSafeInteger" }
+          }
+        },
         "source": { "$ref": "#/$defs/rawTraceRef" }
       }
     },

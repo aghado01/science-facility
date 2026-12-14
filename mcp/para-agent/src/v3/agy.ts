@@ -10,6 +10,7 @@ export const AGY_PROFILE = `agy/${AGY_VERSION}/${AGY_MODEL}/high/packet-v1`;
 const ALLOWED_EVENTS = new Set(["init", "step_update", "result"]);
 const NON_TOOL_STEP_TYPES = new Set([
   "user_input",
+  "system_message",
   "agent_response",
   "thinking",
   "thought",
@@ -73,8 +74,15 @@ function isAllowedFrame(frame: Frame): boolean {
   return isFrame(payload) && typeof payload.step_type === "string" && NON_TOOL_STEP_TYPES.has(payload.step_type);
 }
 
-/** Fixed strict AGY v3 profile. No resume or configurable arguments. */
-export function agyArgs(): string[] {
+export const AGY_CONVERSATION = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
+/** There is no "most recent" fallback. Address only the writer-approved UUID. */
+export function agyArgs(a?: Acceptance): string[] {
+  const c = a?.continuation;
+  const resume = c?.mode === "native_resume" ? c : undefined;
+  check(!resume || (AGY_CONVERSATION.test(resume.conversation_id) && resume.expected_head &&
+    resume.expected_input_step && a?.native_lease_generation && a.native_lease_generation === a.writer_generation),
+    "RESUME_UNKNOWN", "AGY requires a leased conversation and expected next input");
   return [
     "--model", AGY_MODEL,
     "--effort", "high",
@@ -82,7 +90,35 @@ export function agyArgs(): string[] {
     "--sandbox",
     "--disable-slash-commands",
     '--settings={"toolPermission":"strict","agentMode":""}',
+    ...(resume ? ["--conversation", resume.conversation_id] : []),
   ];
+}
+
+// Deltas may repeat the same step. A gap, type change or second input means the
+// stream cannot establish that this was the very next turn of the selected history.
+function stepRange(frames: Frame[], conversation: string) {
+  let input = -1, index = -1;
+  let type: unknown;
+  for (let i = 1; i < frames.length - 1; i++) {
+    const step = frames[i]?.step_update;
+    if (!isFrame(step) || step.conversation_id !== conversation) return;
+    const n = step.step_index;
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return;
+    if (i === 1) {
+      if (step.step_type !== "user_input") return;
+      input = n;
+    } else if (n === index) {
+      if (type !== step.step_type) return;
+    } else if (n !== index + 1 || step.step_type === "user_input") return;
+    index = n;
+    type = step.step_type;
+  }
+  const finalFrame = frames.length - 2;
+  const last = frames[finalFrame]?.step_update;
+  if (type === "agent_response" && isFrame(last) && last.state === "DONE") {
+    return { input, response: index, input_frame: 1, response_frame: finalFrame };
+  }
+  return undefined;
 }
 
 /**
@@ -92,8 +128,12 @@ export function agyArgs(): string[] {
 export function agyObservation(
   a: Acceptance,
   run: PacketRun,
+  storeId?: string,
 ): Observation {
-  check(a.continuation.mode !== "native_resume", "AGY_RESUME_UNSUPPORTED", "AGY v3 profile does not support native_resume");
+  const c = a.continuation;
+  const resume = c.mode === "native_resume" ? c : undefined;
+  check(!resume || (storeId && storeId === resume.store_id && resume.expected_head && resume.expected_input_step),
+    "RESUME_UNKNOWN", "AGY resume requires the selected native store and an expected head");
 
   const frames = parseFrames(run.stdout, "AGY");
   check(!frames.some(isToolFrame), "AGY_TOOL_EVENT", "strict AGY profile emitted a tool event");
@@ -137,14 +177,22 @@ export function agyObservation(
     "AGY frames do not share one conversation_id",
   );
 
+  const steps = stepRange(frames, conversationId);
+  const scoped = storeId && a.native_lease_generation && a.native_lease_generation === a.writer_generation;
+  const matches = scoped && AGY_CONVERSATION.test(conversationId) && steps &&
+    (resume ? conversationId === resume.conversation_id && steps.input === resume.expected_input_step : steps.input === 0);
   const counts = resultPayload.usage;
-  return packetObservation(a, run, {
+  const observation = packetObservation(a, run, {
     provider: "AGY", frames: frames.length, init: init.index, result: result.index,
-    model: AGY_MODEL, text: resultPayload.response, relation: "unverified",
-    native: { store_id: null, conversation_id: conversationId, turn_id: null },
+    model: AGY_MODEL, text: resultPayload.response,
+    relation: matches ? (c.mode === "native_resume" ? "resume_observed" : c.mode) : "unverified",
+    native: { store_id: scoped ? storeId : null, conversation_id: conversationId, turn_id: null,
+      ...(scoped && steps && { steps }) },
     counts: isFrame(counts) ? {
       input: counts.input_tokens, output: counts.output_tokens, thinking: counts.thinking_tokens,
       cache_read: counts.cache_read_tokens, total: counts.total_tokens,
     } : {},
   });
+  if (storeId && !matches) observation.diagnostics = [{ code: "AGY_CONTINUITY_UNVERIFIED" }];
+  return observation;
 }

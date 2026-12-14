@@ -47,7 +47,7 @@ export interface Citation {
 export type Continuation =
   | { mode: "fresh" }
   | { mode: "reconstruction"; predecessor_session_id: string }
-  | { mode: "native_resume"; store_id: string; conversation_id: string; expected_head?: string };
+  | { mode: "native_resume"; store_id: string; conversation_id: string; expected_head?: string; expected_input_step?: number };
 
 export interface Acceptance {
   record_type: "exchange_acceptance";
@@ -91,8 +91,9 @@ export interface Terminal {
   execution_generation: string | null;
   native_stop_confirmed: boolean;
   session_relation: "fresh" | "reconstruction" | "resume_observed" | "unverified";
-  // Missing native identifiers are observations only. They cannot establish continuity.
-  native?: { store_id: string | null; conversation_id: string; turn_id: string | null; source: RawTraceRef };
+  // AGY reports conversation-relative step numbers, never a native turn UUID.
+  native?: { store_id: string | null; conversation_id: string; turn_id: string | null; source: RawTraceRef;
+    steps?: { input: number; response: number; input_frame: number; response_frame: number } };
   model?: { id: string; source: RawTraceRef };
   usage?: { scope: "claude_model_since_last_result" | "agy_result"; source: RawTraceRef;
     tokens: Partial<Record<"input" | "output" | "thinking" | "cache_read" | "cache_creation" | "total", number>> };

@@ -26,7 +26,7 @@ const submitInput = z.object({
   question: z.string().min(1).max(65536).optional(),
   evidence: z.string().max(65536).optional(),
   peer_of: z.string().min(1).max(256).optional().describe("Continue with the other reviewer on this original exchange's exact packet. Omit question, evidence and challenge."),
-  resume_from: z.string().min(1).max(256).optional().describe("When enabled, resume the Claude session whose latest exchange is this ID. Requires a challenge."),
+  resume_from: z.string().min(1).max(256).optional().describe("When enabled, continue this reviewer's session from its latest exchange ID. A quote is optional."),
   challenge: challenge.optional(),
 }).strict();
 export const assignmentReceipt = z.object({
@@ -58,9 +58,9 @@ const messages = new Map<string, string>([
   ["INVALID_CHALLENGE", "Use a challenge only for continue. Select a nonempty UTF-8 range of at most 65536 bytes."],
   ["INVALID_PEER", "For an independent review, supply only a continue attempt, the other reviewer and peer_of with the original exchange ID."],
   ["REPORT_UNAVAILABLE", "Select a published packet report by exchange ID and whole reply digest."],
-  ["HEAD_ADVANCED", "The selected Claude session has new work. Read it before choosing a new head."],
+  ["HEAD_ADVANCED", "The selected session has new work. Read it before choosing a new head."],
   ["UNSUPPORTED_RESUME", "The launcher has not enabled native continuation for this reviewer."],
-  ["RESUME_UNKNOWN", "Use a verified Claude exchange in this assignment."],
+  ["RESUME_UNKNOWN", "Use a verified exchange from this reviewer in this assignment."],
   ["AGY_VERSION", "The configured AGY CLI does not match the qualified profile."],
   ["CLAUDE_VERSION", "The configured Claude CLI does not match the qualified profile."],
   ["UNSUPPORTED_PROFILE", "The host does not support this packet profile."],
@@ -94,8 +94,10 @@ async function respond<T extends object>(action: () => T | Promise<T>) {
 /** The trusted launcher grants workspace reads and review dispatch together.
  * The principal identifies that grant, never the sender of an individual turn. */
 export function registerAssignments(server: InstanceType<typeof McpServer>, workspace: string, adapter: Adapter,
-  options: { agy?: Adapter; sender?: string; allowClaudeResume?: boolean } = {}) {
+  options: { agy?: Adapter; sender?: string; resume?: string } = {}) {
   const root = realpathSync.native(workspace);
+  const grants = new Set(options.resume?.split(",").map(name => name.trim()));
+  const resumable = ["claude", "agy"].filter(name => grants.has(name) && (name !== "agy" || options.agy));
   const sender: Endpoint = options.sender ? { strength: "asserted", participant_id: options.sender } : { strength: "unknown" };
   const service = new AssignmentService(root, application => {
     if (application === "claude") return adapter;
@@ -121,7 +123,8 @@ export function registerAssignments(server: InstanceType<typeof McpServer>, work
     description: "Send question and evidence (65536 UTF-8 bytes each) to Claude Opus by default. " +
       (options.agy ? "Use reviewer agy for Gemini Neon. To repeat an initial packet independently use peer_of and reviewer only with a continue attempt. " : "") +
       "To challenge or answer, continue with a reviewer, question, evidence and a challenge range. " +
-      (options.allowClaudeResume ? "Claude resume_from is enabled. " : "Fresh sessions only. ") +
+      (resumable.length ? "For a native follow-up use continue with resume_from, question and evidence. Enabled for " +
+        resumable.join(", ") + ". " : "Fresh sessions only. ") +
       "For an uncertain outcome, check status before retrying identical input.",
     inputSchema: submitInput,
     outputSchema: assignmentReceipt,
@@ -136,17 +139,19 @@ export function registerAssignments(server: InstanceType<typeof McpServer>, work
     check(question && question.trim() && evidence !== undefined &&
       [question, evidence].every(text => text.isWellFormed() && Buffer.byteLength(text) <= 65536),
       "INVALID_PACKET", "Invalid question or evidence");
-    check(ref.operation === "continue" ? challenge && challenge.end > challenge.start &&
-      challenge.end - challenge.start <= 65536 : !challenge, "INVALID_CHALLENGE", "Invalid challenge");
-    check(!resume_from || (challenge && options.allowClaudeResume && reviewer !== "agy"),
+    check(ref.operation === "continue" ? (challenge ? challenge.end > challenge.start &&
+      challenge.end - challenge.start <= 65536 : resume_from) : !challenge && !resume_from,
+      "INVALID_CHALLENGE", "Invalid challenge");
+    check(!resume_from || resumable.includes(reviewer ?? "claude"),
       "UNSUPPORTED_RESUME", "Native continuation unavailable");
     const request = reviewRequest(root, sender, {
       credential: ref.credential, question, evidence, ...(reviewer && { reviewer }),
+      ...(resume_from && { resume_from }),
       ...(challenge && { challenge: { exchange_id: challenge.exchange_id, sha256: challenge.sha256,
         start: challenge.start, end: challenge.end, relation: challenge.relation ?? "challenges",
         ...(challenge.context_from && { context_from: challenge.context_from }),
         mode: resume_from ? "native_resume" : "reconstruction",
-        ...(resume_from && { expected_head: resume_from }) } }),
+      } }),
     });
     return service.submit(request, signal);
   }));

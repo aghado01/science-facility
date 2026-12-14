@@ -76,7 +76,7 @@ test("Claude and AGY independently review one packet, exchange criticism and reo
     assert.equal(items[3].expected_head, a.exchange_id);
     assert.equal(items[3].native_session.conversation_id, items[0].native_session.conversation_id);
     assert.deepEqual(items.map(x => x.session_relation),
-      ["fresh", "unverified", "unverified", "resume_observed", "reconstruction", "reconstruction"]);
+      ["fresh", "fresh", "reconstruction", "resume_observed", "reconstruction", "reconstruction"]);
     assert.equal(new Set(items.map(x => x.binding.receiver.session_id)).size, 5);
     assert.deepEqual(items.map(x => x.observed_model), ["claude-opus-5-5", "gemini-4-neon-high", "gemini-4-neon-high",
       "claude-opus-5-5", "claude-opus-5-5", "claude-opus-5-5"]);

@@ -194,6 +194,11 @@
   ],
   "live": [
     {
+      "id": "live-assignment-agy",
+      "runner": "node-test",
+      "path": "live-assignment-agy.test.js"
+    },
+    {
       "id": "live-assignment-cross",
       "runner": "node-test",
       "path": "live-assignment-cross.test.js"

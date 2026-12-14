@@ -3,6 +3,7 @@ import { sha256Utf8 } from "../schema-validation.js";
 import { AGY_MODEL, AGY_PROFILE } from "./agy.ts";
 import { MODEL } from "./claude.ts";
 import { PROFILE } from "./claude-profile.ts";
+import type { LedgerReader } from "./assembler.ts";
 import type { Credential, Request } from "./protocol.ts";
 import type { Citation, Content, Endpoint, Binding } from "./records.ts";
 import { readPublished, route } from "./snapshot.ts";
@@ -10,11 +11,11 @@ import { check } from "./validation.ts";
 
 interface Challenge {
   mode: "native_resume" | "reconstruction";
+  expected_head?: string;
   exchange_id: string;
   sha256: string;
   start: number;
   end: number;
-  expected_head?: string;
   context_from?: string;
   relation?: "answers" | "challenges";
 }
@@ -33,6 +34,7 @@ function packetReviewer(binding: Binding) {
 export interface Review {
   credential: Credential;
   reviewer?: Reviewer;
+  resume_from?: string;
   question: string;
   evidence: string;
   challenge?: Challenge;
@@ -66,6 +68,20 @@ function content(text: string): Content {
   return { text, bytes: Buffer.byteLength(text), sha256: sha256Utf8(text) };
 }
 
+function resumeTarget(head: ReturnType<LedgerReader["summary"]> | undefined, reviewer: Reviewer,
+  sender: Endpoint, expectedHead?: string) {
+  check(head && packetReviewer(head.binding) === reviewer && head.status === "completed" &&
+    head.native?.store_id && head.session_relation !== "unverified" && head.native_stop_confirmed &&
+    (reviewer === "claude" ? head.native.turn_id : expectedHead && head.native.steps),
+    "RESUME_UNKNOWN", "Expected a verified native packet conversation");
+  const { assignment_id, ...binding } = head.binding;
+  const native = head.native;
+  return { operation: "continue" as const, assignment_id, binding: { ...binding, sender },
+    continuation: { mode: "native_resume" as const, store_id: head.native.store_id, conversation_id: native.conversation_id,
+      ...(expectedHead && { expected_head: expectedHead }),
+      ...(native.steps && { expected_input_step: native.steps.response + 1 }) } };
+}
+
 /**
  * For a trusted workspace host with independent read and execution rights.
  * The host supplies the sender. Callers select a report range, never a native id.
@@ -79,6 +95,11 @@ export function reviewRequest(root: string, sender: Endpoint, review: Review): R
   const base = { requested_model: profiles[reviewer].model, report: "terminal_answer" as const, deadline_ms: 180_000, inputs };
   const prompt = question + "\n\nSupplied evidence\n" + evidence;
   if (!challenge) {
+    if (review.resume_from) {
+      const head = readPublished(root)?.summary(review.resume_from);
+      return { credential, intent: { ...base, ...resumeTarget(head, reviewer, sender, review.resume_from),
+        citations: [], prompt: content(prompt) } };
+    }
     return { credential, intent: {
       ...base, operation: "submit", continuation: { mode: "fresh" }, citations: [], prompt: content(prompt),
       binding: targetBinding(reviewer, sender, session),
@@ -129,15 +150,11 @@ export function reviewRequest(root: string, sender: Endpoint, review: Review): R
     } };
   }
   // The quoted author and the conversation we resume can be different participants.
-  const head = challenge.expected_head ? ledger.summary(challenge.expected_head) : prior;
-  check(reviewer === "claude" && head && packetReviewer(head.binding) === reviewer &&
-    head.binding.assignment_id === assignment_id && head.native?.store_id && head.native.turn_id &&
-    head.session_relation !== "unverified" && head.native_stop_confirmed,
-    "RESUME_UNKNOWN", "Expected a verified Claude conversation in this assignment");
-  const { assignment_id: _, ...binding } = head.binding;
-  return { credential, intent: {
-    ...common, binding: { ...binding, sender },
-    continuation: { mode, store_id: head.native.store_id, conversation_id: head.native.conversation_id,
-      ...(challenge.expected_head && { expected_head: challenge.expected_head }) },
-  } };
+  const expected = review.resume_from ?? challenge.expected_head;
+  check(!review.resume_from || !challenge.expected_head || challenge.expected_head === review.resume_from,
+    "INVALID_CHALLENGE", "Conflicting resume targets");
+  const head = expected ? ledger.summary(expected) : prior;
+  const resumed = resumeTarget(head, reviewer, sender, expected);
+  check(resumed.assignment_id === assignment_id, "RESUME_UNKNOWN", "Quoted report and resume must share an assignment");
+  return { credential, intent: { ...common, ...resumed } };
 }

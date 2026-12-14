@@ -75,9 +75,23 @@ export function assertTerminal(a: Acceptance, row: Terminal, index: number) {
   const start = Date.parse(a.accepted_at), end = Date.parse(row.exchange_end);
   check(start <= end, "EXCHANGE_TIME_ORDER", "Terminal time precedes acceptance");
   const { native, session_relation: relation, status, failure_code, report } = row;
-  check(!native || relation === "unverified" || (native.store_id && native.turn_id),
-    "NATIVE_INCOMPLETE", "Partial native evidence cannot establish a session relation");
   const mode = a.continuation;
+  const steps = native?.steps;
+  const resultFrame = native && "frame_index" in native.source ? native.source.frame_index : undefined;
+  if (steps) {
+    check(a.binding.application_id === "agy" && native.turn_id === null && steps.input < steps.response &&
+      steps.input_frame < steps.response_frame && resultFrame !== undefined && steps.response_frame < resultFrame,
+      "NATIVE_INCOMPLETE", "Invalid AGY native step range or trace coordinates");
+  }
+  if (native && relation !== "unverified") {
+    const expected = mode.mode === "native_resume" ? mode.expected_input_step : 0;
+    const qualified = a.binding.application_id === "agy"
+      ? steps && steps.input === expected && a.native_lease_generation === a.writer_generation &&
+        status === "completed" && row.native_stop_confirmed && row.trace.complete && row.trace.raw &&
+        resultFrame === row.trace.raw.frame_count - 1 && (mode.mode !== "native_resume" || mode.expected_head)
+      : native.turn_id;
+    check(native.store_id && qualified, "NATIVE_INCOMPLETE", "Missing scoped native turn or adjacent AGY steps");
+  }
   if (relation === "resume_observed") {
     check(mode.mode === "native_resume" && native && mode.store_id === native.store_id &&
       mode.conversation_id === native.conversation_id,

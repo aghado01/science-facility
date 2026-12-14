@@ -28,6 +28,7 @@ export class WorkspaceTranscript {
   readonly #sessions = new Map<string, string>();
   readonly #participants = new Map<string, string>();
   readonly #native = new Map<string, string>();
+  readonly #heads = new Map<string, string>();
   readonly #assignments = new Map<string, string>();
   readonly #keys = new Map<string, string>();
   #nextIndex = 0;
@@ -96,11 +97,23 @@ export class WorkspaceTranscript {
       if (continuation.mode === "native_resume") {
         check(this.#native.get(nativeKey(row, continuation)) === session,
           "RESUME_UNKNOWN", "Requested history was not observed for this session");
+        if (continuation.expected_head !== undefined) {
+          check(this.#heads.get(session) === continuation.expected_head, "HEAD_ADVANCED", "Session head changed");
+        }
+        if (continuation.expected_input_step !== undefined) {
+          const entry = continuation.expected_head && this.#entries.get(continuation.expected_head);
+          const last = entry && entry.terminal;
+          check(application_id === "agy" && last && last.status === "completed" && last.native_stop_confirmed &&
+            last.session_relation !== "unverified" && last.native?.steps &&
+            last.binding.assignment_id === assignment_id && last.native.steps.response + 1 === continuation.expected_input_step,
+            "RESUME_UNKNOWN", "Step expectation must follow a verified AGY head");
+        }
       } else {
         check(!this.#sessions.has(session), "SESSION_REUSE", "Fresh work requires a new session");
       }
       const copy = structuredClone(row);
       this.#entries.set(id, { acceptance: copy });
+      this.#heads.set(session, id);
       this.#rows.push(copy);
       this.#assignments.set(assignment_id, collaboration_id);
       for (const [history, owner] of owners) this.#participants.set(history, owner);

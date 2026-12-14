@@ -198,7 +198,7 @@ if (process.env.PARA_ASSIGNMENT_CLAUDE) {
   registerAssignments(server, WORKSPACE_ROOT, deferredClaudeProfile(WORKSPACE_ROOT, process.env.PARA_ASSIGNMENT_CLAUDE), {
     ...(agy && { agy: deferredAgyProfile(WORKSPACE_ROOT, agy) }),
     sender: process.env.PARA_ASSIGNMENT_SENDER,
-    allowClaudeResume: process.env.PARA_ASSIGNMENT_RESUME === "claude",
+    resume: process.env.PARA_ASSIGNMENT_RESUME,
   });
 }
 
