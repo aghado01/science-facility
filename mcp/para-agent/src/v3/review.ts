@@ -48,11 +48,9 @@ function targetBinding(reviewer: Reviewer, sender: Endpoint, session: string, co
     application_id: reviewer, profile_id: profiles[reviewer].profile, lane_id: session };
 }
 
-const DEFAULT_DEADLINE_MS = 180_000;
-
 /** Each independent reviewer gets the original packet verbatim, without reply bytes. */
 export function peerRequest(root: string, sender: Endpoint, credential: Credential, reviewer: Reviewer, peerOf: string,
-  deadline_ms = DEFAULT_DEADLINE_MS): Request {
+  deadline_ms: number | null = null): Request {
   const { ledger_id, workspace_id } = route(root);
   const source = readPublished(root)?.rows().find(row =>
     row.record_type === "exchange_acceptance" && row.exchange_id === peerOf);
@@ -101,7 +99,7 @@ export function reviewRequest(root: string, sender: Endpoint, review: Review): R
   const session = semanticSha256(["packet-session-v1", ledger_id, challenge ? "continue" : "submit", credential.key]);
   const inputs = [content(evidence)];
   const base = { requested_model: profiles[reviewer].model, report: "terminal_answer" as const,
-    deadline_ms: review.deadline_ms ?? DEFAULT_DEADLINE_MS, inputs };
+    deadline_ms: review.deadline_ms ?? null, inputs };
   const prompt = question + "\n\nSupplied evidence\n" + evidence;
   if (!challenge) {
     if (review.resume_from) {

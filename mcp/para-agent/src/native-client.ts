@@ -31,7 +31,8 @@ export interface NativeDialog {
 }
 
 export interface NativeRunOptions {
-  readonly timeoutMs?: number | undefined;
+  /** Omit for the client default. Use null when the caller owns the execution deadline. */
+  readonly timeoutMs?: number | null | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly onStdout?: NativeStreamCallback | undefined;
   readonly onStderr?: NativeStreamCallback | undefined;
@@ -275,7 +276,7 @@ export class ProcessNativeClient {
   async run(request: NativeRunRequest): Promise<NativeRunResult> {
     validateRunRequest(request);
     const { executable, args, reportedPromptBytes, timeoutMs, signal, cwd, env, onStdout, onStderr } = request;
-    const effectiveTimeoutMs = positiveInteger(timeoutMs ?? this.defaultTimeoutMs, "timeoutMs");
+    const effectiveTimeoutMs = timeoutMs === null ? null : positiveInteger(timeoutMs ?? this.defaultTimeoutMs, "timeoutMs");
     const promptBuffer = request.promptBytes !== undefined
       ? request.promptBytes
       : Buffer.from(request.prompt, "utf8");
@@ -552,7 +553,9 @@ export class ProcessNativeClient {
         }
       });
 
-      timeoutTimer = setTimeout(() => requestTermination("timeout"), effectiveTimeoutMs);
+      if (effectiveTimeoutMs !== null) {
+        timeoutTimer = setTimeout(() => requestTermination("timeout"), effectiveTimeoutMs);
+      }
     });
   }
 

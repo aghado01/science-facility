@@ -35,9 +35,8 @@ test("Claude and AGY independently review one packet, exchange criticism and reo
       return { packet, receipt };
     };
     const finish = async ({ packet, receipt }) => {
-      const deadline = Date.now() + 195000;
       let done = receipt;
-      while (done.status === "pending" && Date.now() < deadline) {
+      while (done.status === "pending") {
         done = await call(host, "assignment_status", { attempt: packet.attempt, wait_ms: 15000 });
       }
       assert.equal(done.status, "completed", JSON.stringify(done));

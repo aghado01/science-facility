@@ -29,7 +29,7 @@ MCP delegate handler
      -> ExchangeAssembler (pure projection seam)
      -> TranscriptStore
 
-MCP assignment_prepare / assignment_submit / assignment_status (host opt-in)
+MCP assignment_prepare / assignment_submit / assignment_status / assignment_cancel (host opt-in)
   -> AssignmentService for admission, recovery and waiting
      -> WorkspaceWriter / WorkspaceTranscript
      -> Claude, AGY or Codex packet adapter
@@ -106,20 +106,28 @@ For a fresh review, the calling agent runs the following sequence.
    field allows up to 65536 UTF-8 bytes. The receipt names the exchange
    and assignment. A pending receipt means accepted work, with no promise of completion.
    Optional `deadline_ms` sets the execution limit for this attempt, including
-   peer reviews and follow-ups. The default is 180000. Keep it unchanged for
-   retries. A timed-out attempt remains in the record. Starting another attempt
-   can consume additional quota even when the first produced no final answer.
+   peer reviews and follow-ups. Omitting it leaves the turn without an
+   execution deadline. Supply a positive millisecond value only when a limit
+   is intended. Keep it unchanged for retries. For pre-change receipts use
+   `assignment_status`. To replay a former implicit limit specify `180000`.
 3. Call `assignment_status` with the same `attempt` and optional `wait_ms` from 0 to
    30000. This wait does not change the execution deadline. Status also works
    when the submit response was lost. On `ATTEMPT_UNAVAILABLE`
    or `OWNER_BUSY`, acceptance remains unknown. Keep the reference. An exact resubmit
    can take over after a writer exits. Changing the input conflicts. Changing the key
    can dispatch new work. Check the returned status and any failure code.
+   While pending, poll the same attempt. A timeout is a recorded outcome.
+   Starting another attempt can consume more quota even after a timeout.
 4. Call `assignment_read` with `{"query":{"op":"list"}}` to discover exchanges, or
    use `{"query":{"op":"read","exchange_id":"…","selector":"reply"}}` for the reply.
    Use `compare` with `earlier` and `later` exchange IDs in acceptance order.
 5. Call [`assignment_export`](#markdown-transcripts) with `{}` for the workspace
    or `{"assignment_id":"…"}` for one assignment.
+
+To stop a turn deliberately, call `assignment_cancel` with the saved `attempt`
+on the MCP process running it. A true `stop_requested` means the process
+requested cancellation. Check `assignment_status` for the final outcome and
+`native_stop_confirmed`. Other hosts can read the receipt but cannot stop the job.
 
 For each additional turn prepare a new attempt with operation `continue`.
 
@@ -163,10 +171,13 @@ The optional `-Live -Suite live-assignment-agy` spends three Gemini turns.
 It seeds a random label, asks the same question in another conversation and
 in the original conversation after restart, and checks offline recovery.
 The optional `-Live -Suite live-assignment-codex` runs the same control with
-three Astra turns. The `live-assignment-triad` suite spends two turns per
-reviewer on a compression problem with an eight-minute limit per turn.
-It restarts the MCP server between the
-independent reviews and cyclic peer challenges, then reopens offline. Set
+three Astra turns. The `assignment-public` suite exercises three simulated
+reviewers over stdio without using a subscription. The opt-in
+`live-assignment-triad` suite uses the same script with two real turns per
+reviewer. Each remembers a short label and replies `RED GREEN BLUE`.
+After restart, each receives one word quoted from a different peer and
+returns the remembered label and that word. An offline reader checks the
+prompts, replies, session identities, usage, retries and transcript. Set
 `PARA_TRIAD_WORKSPACE` to a new absolute directory to retain that ledger.
 Providers can retain native histories and local origin receipts after the tests.
 
@@ -537,6 +548,7 @@ Call `delegate` with `{"application":"agy","handle":"review","prompt":"Reply wit
 | `assignment_prepare` | Get a workspace and operation reference before sending work, when [assignments are enabled](#public-assignment-tools) |
 | `assignment_submit` | Send or retry a review, independent peer packet, challenge or answer |
 | `assignment_status` | Recover a receipt or wait for publication with the saved attempt |
+| `assignment_cancel` | Ask the executing MCP process to stop a saved attempt, then check its status |
 | `assignment_read` | Page through a verified v3 snapshot or compare published exchanges |
 | `assignment_export` | Save the workspace or one assignment as a [Markdown transcript](#markdown-transcripts) |
 | `skills` | List or fetch bundled agent guidance and its topic resources |

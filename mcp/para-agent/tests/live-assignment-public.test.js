@@ -27,11 +27,10 @@ test("the public launcher dispatches one packet and a new client recovers it wit
       packet = { ...saved, question: "Return only the supplied sample identifier.", evidence: marker };
       const pending = await call(owner, "assignment_submit", packet);
       assert.equal(pending.status, "pending");
-      const deadline = Date.now() + 195000;
       do {
         done = await call(owner, "assignment_status", { ...saved, wait_ms: 10000 });
         assert.equal(done.exchange_id, pending.exchange_id);
-      } while (done.status === "pending" && Date.now() < deadline);
+      } while (done.status === "pending");
       assert.equal(done.status, "completed", JSON.stringify(done));
     } finally {
       await owner.close();

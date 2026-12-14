@@ -45,8 +45,7 @@ export function registerRecallTest({ reviewer, model, handles, verify }) {
     });
     const run = async (client, args) => {
       let r = await call(client, "assignment_submit", args);
-      const deadline = Date.now() + 195000;
-      while (r.status === "pending" && Date.now() < deadline) {
+      while (r.status === "pending") {
         r = await call(client, "assignment_status", { attempt: args.attempt, wait_ms: 15000 });
       }
       assert.equal(r.status, "completed", JSON.stringify(r));

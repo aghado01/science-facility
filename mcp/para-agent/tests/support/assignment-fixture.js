@@ -26,9 +26,8 @@ export function request(name = "B", text = "Check finding 🧪 11.\n") {
   };
 }
 
-export function completion(a) {
+export function completion(a, text = "Observed " + a.prompt.text) {
   const now = new Date().toISOString();
-  const text = "Observed " + a.prompt.text;
   const conversation_id = a.binding.receiver.session_id;
   const raw = JSON.stringify({ id: a.exchange_id, conversation_id, text });
   const source = { kind: "receiver_native", trace_ref: "traces/" + a.exchange_id, frame_index: 0 };

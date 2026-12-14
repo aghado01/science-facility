@@ -24,7 +24,7 @@ const submitInput = z.object({
   attempt,
   reviewer: z.enum(["claude", "agy", "codex"]).optional(),
   deadline_ms: z.number().int().positive().max(2_147_483_647).optional()
-    .describe("Execution time limit in milliseconds. Defaults to 180000. Keep unchanged on exact retry."),
+    .describe("Optional execution limit in milliseconds. Omit for no time limit. Keep unchanged on exact retry."),
   question: z.string().min(1).max(65536).optional(),
   evidence: z.string().max(65536).optional(),
   peer_of: z.string().min(1).max(256).optional().describe("Continue with the other reviewer on this original exchange's exact packet. Omit question, evidence and challenge."),
@@ -166,7 +166,7 @@ export function registerAssignments(server: InstanceType<typeof McpServer>, work
   }));
 
   server.registerTool("assignment_status", {
-    description: "Recover the current receipt with the saved attempt, optionally waiting up to 30000 ms. A miss means acceptance is unknown. Never dispatches or repairs.",
+    description: "Recover the receipt using the saved attempt. Waiting up to 30000 ms only limits this poll. While pending, poll again with the same attempt. A miss means acceptance is unknown.",
     inputSchema: z.object({ attempt, wait_ms: z.number().int().min(0).max(30000).optional() }).strict(),
     outputSchema: assignmentReceipt,
     annotations: { readOnlyHint: true },
@@ -175,6 +175,18 @@ export function registerAssignments(server: InstanceType<typeof McpServer>, work
     const current = service.recover(ref);
     return wait_ms && current.status === "pending"
       ? service.wait(current.exchange_id, ref.credential, wait_ms, signal) : current;
+  }));
+
+  server.registerTool("assignment_cancel", {
+    description: "Request a stop on the MCP server running the saved attempt. Only use for an intentional stop. Check assignment_status for the outcome and native_stop_confirmed. Other hosts cannot stop the turn.",
+    inputSchema: z.object({ attempt }).strict(),
+    outputSchema: z.object({ exchange_id: z.string(), stop_requested: z.boolean() }).strict(),
+    annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  }, ({ attempt }) => respond(() => {
+    const ref = reference(attempt);
+    const current = service.recover(ref);
+    const stop_requested = current.status === "pending" && service.cancel(current.exchange_id, ref.credential);
+    return { exchange_id: current.exchange_id, stop_requested };
   }));
 
   server.registerTool("assignment_read", {

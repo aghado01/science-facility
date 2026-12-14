@@ -31,6 +31,20 @@ test("invalid JS requests and pre-aborted calls never start a child", async t =>
   assert.equal(client.children.size, 0);
 });
 
+test("an externally controlled turn bypasses the process default and remains cancellable", async t => {
+  const client = new ProcessNativeClient({ defaultTimeoutMs: 1 });
+  t.after(() => client.close());
+  const opts = { executable: process.execPath, args: childArgs("echo"), prompt: "token", timeoutMs: null };
+  const finished = await client.run(opts);
+  assert.equal(finished.stdout.toString(), "token");
+  assert.ok(finished.ok);
+  const controller = new AbortController();
+  const cancelled = await client.run({ ...opts, args: childArgs("separate"), signal: controller.signal,
+    onStdout: () => controller.abort() });
+  assert.equal(cancelled.outcome, "cancelled");
+  assert.equal(cancelled.termination.closed, true);
+});
+
 test("a non-Error thrown by a stream consumer preserves the failure and stop observation", async t => {
   const client = new ProcessNativeClient();
   t.after(() => client.close());

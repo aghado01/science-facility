@@ -64,9 +64,11 @@ export function packetProfile(root: string, executable: string, spec: PacketSpec
     async run(a, signal) {
       const packet = spec.prepare(a, cwd);
       const executionId = randomUUID();
+      // AssignmentService owns the optional deadline and signals cancellation.
+      // Never install a second, implicit timer on a provider turn.
       const result = await client.run({ executable: binary, args: packet.args,
         ...(packet.dialog && { dialog: packet.dialog }),
-        cwd, env, signal, prompt: a.prompt.text, timeoutMs: a.deadline_ms ?? 180_000 });
+        cwd, env, signal, prompt: a.prompt.text, timeoutMs: null });
       const relativeRef = "traces/" + executionId + ".jsonl";
       // An interactive protocol can carry account and configuration frames.
       // Only the adapter's selected evidence may enter a persisted trace.

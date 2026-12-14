@@ -5,13 +5,14 @@ import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { connectPublic } from "./support/assignment-public-peer.js";
+import { exerciseTriad } from "./support/assignment-triad.js";
 import { workspace } from "./support/assignment-fixture.js";
 import { requireDependency } from "../src/node-modules.ts";
 import { route } from "../src/v3/snapshot.ts";
 import { openPublishedView } from "../src/v3/reconstruction.ts";
 
 const HEX64 = /^[0-9a-f]{64}$/;
-const TOOLS = ["assignment_prepare", "assignment_submit", "assignment_status", "assignment_read", "assignment_export"];
+const TOOLS = ["assignment_prepare", "assignment_submit", "assignment_status", "assignment_cancel", "assignment_read", "assignment_export"];
 const digest = s => createHash("sha256").update(s).digest("hex");
 const flipHex = h => (h[0] === "0" ? "1" : "0") + h.slice(1);
 const tamper = s => s.slice(0, s.length >> 1) + (s[s.length >> 1] === "a" ? "b" : "a") + s.slice((s.length >> 1) + 1);
@@ -80,6 +81,16 @@ async function waitLaunches(root, count = 1, timeoutMs = 10000) {
   throw new Error(`timed out waiting for ${count} launch(es)`);
 }
 
+test("the three-CLI smoke test exercises restart, exact peer excerpts and replay with local fixtures", async t => {
+  const root = workspace(t);
+  const report = await exerciseTriad(offline => connectPublic(t, root, offline ? "triad-offline" : "triad"));
+  assert.deepEqual(readLaunches(root), report.exchanges.map(x => x.id));
+  const accepted = readFileSync(route(root).journal, "utf8").trimEnd().split("\n").map(JSON.parse)
+    .filter(row => row.record_type === "exchange_acceptance");
+  assert.ok(accepted.every(a => a.deadline_ms === null));
+  assert.deepEqual(accepted.slice(3).map(a => a.citations[0].target.exchange_id), [1, 2, 0].map(i => accepted[i].exchange_id));
+});
+
 test("independent reviewers share a packet and quote each other without sharing a native session", async t => {
   const root = workspace(t);
   const client = await connectPublic(t, root, "cross");
@@ -117,8 +128,9 @@ test("independent reviewers share a packet and quote each other without sharing 
     .filter(row => row.record_type === "exchange_acceptance");
   assert.deepEqual(a.prompt, b.prompt);
   assert.deepEqual(a.inputs, b.inputs);
-  assert.equal(a.deadline_ms, 180000);
+  assert.equal(a.deadline_ms, null);
   assert.equal(b.deadline_ms, 480000);
+  assert.equal(c.deadline_ms, null);
   assert.equal(b.native_lease_generation, undefined);
   assert.equal(new Set([a,b,c].map(r => r.binding.receiver.session_id)).size, 3);
   assert.equal(c.citations[0].excerpt.content.text, reply.text);
@@ -155,6 +167,40 @@ test("Codex Desktop can request a separate CLI review and resume only its latest
   assert.match(text, /@codex` \(asserted\)/);
   assert.equal(new Set(text.match(/@codex-cli\/gpt-6\.3-astra#[a-f0-9]+/g)).size, 1);
   assert.equal(readLaunches(root).length, 2);
+});
+
+test("polls detach, explicit cancellation targets only the owner, and expired attempts never relaunch", async t => {
+  const root = workspace(t);
+  const owner = await connectPublic(t, root, "hold");
+  const peer = await connectPublic(t, root, "offline");
+  const schemas = await loadSchemas(owner);
+  const prepare = async () => ok(owner, schemas, "assignment_prepare", { operation: "submit" });
+  const saved = await prepare();
+  const args = { ...saved, question: "Echo", evidence: "x" };
+  const pending = await ok(owner, schemas, "assignment_submit", args);
+  assert.equal(pending.status, "pending");
+  for (const client of [owner, peer]) {
+    assert.deepEqual(await ok(client, schemas, "assignment_status", { ...saved, wait_ms: 10 }), pending);
+  }
+  await expectError(owner, "assignment_cancel", await prepare(), "ATTEMPT_UNAVAILABLE");
+  assert.equal((await ok(peer, schemas, "assignment_cancel", saved)).stop_requested, false);
+  assert.deepEqual(await ok(owner, schemas, "assignment_submit", args), pending);
+  assert.deepEqual(await ok(owner, schemas, "assignment_cancel", saved),
+    { exchange_id: pending.exchange_id, stop_requested: true });
+  const stopped = await ok(owner, schemas, "assignment_status", { ...saved, wait_ms: 5000 });
+  assert.equal(stopped.status, "interrupted");
+  assert.equal(stopped.native_stop_confirmed, true);
+  assert.equal((await ok(owner, schemas, "assignment_cancel", saved)).stop_requested, false);
+  assert.deepEqual(await ok(owner, schemas, "assignment_submit", args), stopped);
+
+  const limit = await prepare();
+  const timed = { ...args, ...limit, deadline_ms: 20 };
+  const started = await ok(owner, schemas, "assignment_submit", timed);
+  const expired = await ok(owner, schemas, "assignment_status", { ...limit, wait_ms: 5000 });
+  assert.equal(expired.status, "timeout");
+  assert.equal(expired.failure_code, "EXECUTION_TIMEOUT");
+  assert.deepEqual(await ok(peer, schemas, "assignment_submit", timed), expired);
+  assert.deepEqual(readLaunches(root), [pending.exchange_id, started.exchange_id]);
 });
 
 test("dropped submit response recovers via peer without duplicate dispatch", async t => {
