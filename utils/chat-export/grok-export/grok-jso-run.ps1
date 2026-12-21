@@ -29,13 +29,8 @@ function Invoke-GrokThreadExport
         [ValidateSet('Diarized', 'Dialogue', 'Structural', 'House')]
         [string]$Format = 'Structural',
 
-        [ValidateSet('thinking', 'commentary', 'tool-calls', 'tool-results',
-            'subagents', 'synthetic', 'timestamps', 'session-markers',
-            'exchange-markers')]
-        [string[]]$Exclude = @(
-            'thinking', 'commentary', 'tool-calls', 'tool-results',
-            'subagents', 'synthetic', 'timestamps', 'session-markers',
-            'exchange-markers'),
+        [ValidateSet([ChatExportExclude])]
+        [string[]]$Exclude = [ChatExportExclude]::ModelFeeding(),
 
         [AllowNull()]
         [Nullable[int]]$MaxToolInputLength = 500,

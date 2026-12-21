@@ -1,6 +1,7 @@
 # chat-export-output.ps1 — Shared Markdown byte encoding and forensic pair writer
 
 . "$PSScriptRoot\chat-export-format-ws.ps1"
+. "$PSScriptRoot\chat-export-vocabulary.ps1"
 
 function script:Get-ChatExportCodeFence
 {

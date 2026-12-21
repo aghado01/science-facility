@@ -29,7 +29,9 @@
     the greatest cumulative logical ordinal.
 
 .PARAMETER Exclude
-    Components omitted from Markdown only. The exchanges IR always retains the
+    Components omitted from Markdown only, named in the shared client-neutral
+    vocabulary (chat-export-vocabulary.ps1 lists each option's meaning and
+    what it removes from Codex records). The exchanges IR always retains the
     normalized records. Pass @() to render everything.
 
 .PARAMETER NormalizeWhitespace
@@ -52,13 +54,9 @@ param(
 
     [string]$RunStamp,
 
-    [ValidateSet('thinking', 'commentary', 'tool-calls', 'tool-results',
-        'subagents', 'synthetic', 'timestamps', 'session-markers',
-        'exchange-markers')]
-    [string[]]$Exclude = @(
-        'thinking', 'commentary', 'tool-calls', 'tool-results',
-        'subagents', 'synthetic', 'timestamps', 'session-markers',
-        'exchange-markers'),
+    # Validated against the shared vocabulary (chat-export-vocabulary.ps1) by
+    # the library; the default is applied once that file is loaded.
+    [string[]]$Exclude,
 
     [ValidateSet('Diarized', 'Dialogue', 'Structural', 'House')]
     [string]$Format = 'Structural',
@@ -81,6 +79,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\codex-jso-run.ps1"
+
+if (-not $PSBoundParameters.ContainsKey('Exclude')) { $Exclude = [ChatExportExclude]::ModelFeeding() }
 
 if ([string]::IsNullOrWhiteSpace($ThreadId))
 {

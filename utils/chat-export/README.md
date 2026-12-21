@@ -19,6 +19,18 @@ exporter.
 Pass only user-requested output or exclusion overrides. Report the returned
 path or paths without reading the generated transcript back into model context.
 
+## Exclusion vocabulary
+
+`-Exclude` takes one client-neutral vocabulary for every client: `thinking`,
+`commentary`, `tool-calls`, `tool-results`, `subagents`, `synthetic`,
+`timestamps`, `session-markers`, `exchange-markers`.
+[chat-export-vocabulary.ps1](chat-export-vocabulary.ps1) is the single
+definition. It gives each option's meaning and a table of what it removes from
+Claude, Codex and Grok records. An option a client never produces stays valid
+there and removes nothing. Every runner and renderer validates against it, and
+the default model-feeding profile excludes every option. A human's own words,
+including messages sent mid-turn, are never excludable.
+
 The Claude merge stage deduplicates copied continuation history by record UUID.
 It retains distinct thinking, text, and tool-use records even when Claude assigns
 them the same response `message.id`. Older Claude Code builds linked a continued

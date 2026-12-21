@@ -27,15 +27,12 @@
     location.
 
 .PARAMETER Exclude
-    Exclusion list of chat log attributes for the export.
-
-    Valid values: thinking, commentary, tool-calls, tool-results, subagents,
-    synthetic, timestamps, session-markers, exchange-markers.
-
-    commentary is Claude's mid-turn progress narration (the same token as the
-    Codex and Grok exporters). synthetic is harness input recorded as user
-    messages (task notifications, side-session notices, command output).
-    Messages the user sent mid-turn are always kept.
+    Exclusion list of chat log attributes for the export, in the shared
+    client-neutral vocabulary: thinking, commentary, tool-calls, tool-results,
+    subagents, synthetic, timestamps, session-markers, exchange-markers.
+    chat-export-vocabulary.ps1 defines each option's meaning and what it
+    removes from Claude records. The default excludes every option. Messages
+    the user sent mid-turn are always kept.
 
     1. The user may request specific override of default settings — e.g. `-Exclude thinking,synthetic` keeps tool calls and results,
     2. `-Exclude @()` keeps everything.
@@ -67,10 +64,9 @@ param(
 
     [string]$MarkdownDir,
 
-    [ValidateSet('thinking', 'commentary', 'tool-calls', 'tool-results', 'subagents',
-        'synthetic', 'timestamps', 'session-markers', 'exchange-markers')]
-    [string[]]$Exclude = @('thinking', 'commentary', 'synthetic', 'timestamps', 'session-markers',
-        'exchange-markers', 'tool-calls', 'tool-results', 'subagents'),
+    # Validated against the shared vocabulary (chat-export-vocabulary.ps1) by
+    # the library; the default is applied once that file is loaded.
+    [string[]]$Exclude,
 
     [string]$OutputPrefix = 'Claude',
 
@@ -83,6 +79,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\claude-jso-run.ps1"
+
+if (-not $PSBoundParameters.ContainsKey('Exclude')) { $Exclude = [ChatExportExclude]::ModelFeeding() }
 
 if ([string]::IsNullOrWhiteSpace($SessionId))
 {

@@ -69,9 +69,8 @@ param(
     [ValidateSet('Diarized', 'Dialogue', 'Structural', 'House')]
     [string]$Format = 'Structural',
 
-    [ValidateSet('thinking', 'commentary', 'tool-calls', 'tool-results',
-        'subagents', 'synthetic', 'timestamps', 'session-markers',
-        'exchange-markers')]
+    # Forensic profile: keep everything. Options are validated against the
+    # shared vocabulary (chat-export-vocabulary.ps1) by the library calls.
     [string[]]$Exclude = @(),
 
     [string]$UserLabel = 'Aipithicus',
