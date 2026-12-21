@@ -747,8 +747,24 @@ try
         Assert-Equal ([regex]::Matches($md, 'response to first request').Count) 1 'final reply included once'
         $rows = @(Get-Content -LiteralPath $trigger.ExchangesPath | ForEach-Object { $_ | ConvertFrom-Json })
         Assert-Equal $rows[0].records[0].text 'first request' 'split prompt rejoins exactly'
-        Assert-Equal $rows[0].records[2].delivery 'async' 'async delivery is preserved'
+        Assert-Equal (@($rows[0].records | Where-Object delivery)[0].delivery) 'async' 'async delivery is preserved'
         Assert-Equal ($rows._status -join ',') 'completed,completed' 'steering shares the terminal status'
+
+        # Injected context is kept as synthetic records, never as prompts:
+        # turn-start context and mid-turn skill text join the first exchange;
+        # page context travels with the steering message that carried it.
+        $syntheticOf = { param($row) @($row.records | Where-Object { $_._type -eq 'synthetic' }) }
+        Assert-Equal ((& $syntheticOf $rows[0]) | ForEach-Object { "$($_.reason)=$($_.text)" } | Join-String -Separator '|') `
+            'agents_md.instructions=workspace rules|environments.environment_context=environment details|skills=skill body' `
+            'turn-start and mid-turn injected context are synthetic records with their source'
+        Assert-Equal ((& $syntheticOf $rows[1]) | ForEach-Object { "$($_.reason)=$($_.text)" } | Join-String -Separator '|') `
+            'additional_content.page=page context' 'injected blocks stay with their own message'
+        Assert-Equal $rows[1].records[0].text "# AGENTS.md typed by user`n`n[image]" 'steering prompt keeps only user content'
+        $fullExport = & $wrapper -Exclude @() -OutputPrefix full 6>$null
+        $fullText = [IO.File]::ReadAllText($fullExport.MarkdownPath)
+        Assert-True ($fullText.Contains('**[agents_md.instructions]**') -and $fullText.Contains('workspace rules') -and
+            $fullText.Contains('page context') -and $fullText.Contains('fork context') -eq $false) `
+            'an empty -Exclude renders injected context; a turn without a prompt adds nothing'
         $verboseExport = & $wrapper -Exclude synthetic -OutputPrefix verbose 6>$null
         $verboseText = [IO.File]::ReadAllText($verboseExport.MarkdownPath)
         Assert-True ($verboseText.Contains('work update') -and -not $verboseText.Contains('skill body')) `

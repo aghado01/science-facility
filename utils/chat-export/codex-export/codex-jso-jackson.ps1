@@ -63,15 +63,56 @@ function script:ConvertFrom-CodexJsonString
     return ConvertFrom-ChatJsonString -Value $Value
 }
 
+function script:Get-CodexInjectedReason
+{
+    # Why a user-role content block was injected by the client, or $null when
+    # it is the user's own. Provenance decides first, then content_item_kinds.
+    # The reason is the specific content kind when known (for example
+    # agents_md.instructions, environments.environment_context), else the
+    # provenance type. Never classify by a prefix a user might type.
+    param(
+        [object]$Metadata,
+        [int]$Index
+    )
+
+    if (-not $Metadata) { return $null }
+    $origin = [string]@($Metadata.content_item_metadata)[$Index].provenance.type
+    $kind = [string]@($Metadata.content_item_kinds)[$Index]
+    $injected = if ($origin -and $origin -ne 'unknown') { $origin -ne 'user' }
+        else { $kind -and $kind -ne 'unknown' -and $kind -notlike 'user.*' }
+    if (-not $injected) { return $null }
+    if ($kind -and $kind -ne 'unknown') { return $kind }
+    return $origin
+}
+
+function script:Get-CodexInjectedBlocks
+{
+    # The client-injected text blocks of a user-role message, each with its
+    # reason. These become synthetic records; Get-CodexMessageText returns
+    # the remaining, human text.
+    param([object]$Payload)
+
+    $metadata = $Payload.internal_chat_message_metadata_passthrough
+    if ($Payload.role -ne 'user' -or -not $metadata) { return }
+    $index = -1
+    foreach ($block in @($Payload.content))
+    {
+        $index++
+        if ($null -eq $block -or $block.type -notin 'input_text', 'output_text', 'text') { continue }
+        $reason = script:Get-CodexInjectedReason -Metadata $metadata -Index $index
+        if (-not $reason -or [string]::IsNullOrWhiteSpace([string]$block.text)) { continue }
+        [pscustomobject]@{ Reason = $reason; Text = ([string]$block.text).TrimEnd() }
+    }
+}
+
 function script:Get-CodexMessageText
 {
     param([object]$Payload)
 
     # Desktop can inject user-role context after turn_context and even
-    # after a genuine prompt. Never filter by a prefix a user might type.
+    # after a genuine prompt. Those blocks are left out here and kept as
+    # synthetic records (Get-CodexInjectedBlocks).
     $metadata = $Payload.internal_chat_message_metadata_passthrough
-    $kinds = @($metadata.content_item_kinds)
-    $origins = @($metadata.content_item_metadata)
     $index = -1
     $filtered = $false
     $text = [Text.StringBuilder]::new()
@@ -80,17 +121,11 @@ function script:Get-CodexMessageText
     {
         $index++
         if ($null -eq $block) { continue }
-        if ($Payload.role -eq 'user' -and $metadata)
+        if ($Payload.role -eq 'user' -and
+            (script:Get-CodexInjectedReason -Metadata $metadata -Index $index))
         {
-            $origin = [string]$origins[$index].provenance.type
-            $kind = [string]$kinds[$index]
-            $injected = if ($origin -and $origin -ne 'unknown') { $origin -ne 'user' }
-                else { $kind -and $kind -ne 'unknown' -and $kind -notlike 'user.*' }
-            if ($injected)
-            {
-                $filtered = $true
-                continue
-            }
+            $filtered = $true
+            continue
         }
         $isText = $block.type -in 'input_text', 'output_text', 'text'
         $part = switch ([string]$block.type)
@@ -1144,6 +1179,9 @@ function Get-CodexExchanges
         CurrentEffort = $null
         AcceptUser    = $false
         Current       = $null
+        # Injected context that arrived before this turn's prompt; it joins
+        # the exchange that prompt opens.
+        PendingSynthetic = [System.Collections.Generic.List[object]]::new()
     }
 
     $closeExchange = {
@@ -1231,6 +1269,7 @@ function Get-CodexExchanges
                 'thread_rolled_back'
                 {
                     & $closeExchange
+                    $state.PendingSynthetic.Clear()
                     $turnsToDrop = [Math]::Max(0, [int]$payload.num_turns)
                     for ($drop = 0; $drop -lt $turnsToDrop; $drop++)
                     {
@@ -1278,6 +1317,9 @@ function Get-CodexExchanges
             $state.CurrentModel = [string]$payload.model
             $state.CurrentEffort = [string]$payload.effort
             $state.AcceptUser = $true
+            # A new turn: context held for a turn that never had a human
+            # prompt has no exchange to join.
+            $state.PendingSynthetic.Clear()
             continue
         }
 
@@ -1291,11 +1333,40 @@ function Get-CodexExchanges
 
                 if ($role -eq 'user')
                 {
+                    # Client-injected context (workspace rules, environment,
+                    # plugin or app context, turn notices) is kept as
+                    # synthetic records, in the exchange of the prompt it
+                    # accompanies: the one this message or this turn's prompt
+                    # opens, or the open exchange when it arrives mid-turn.
+                    $injected = @(foreach ($block in @(script:Get-CodexInjectedBlocks $payload))
+                        {
+                            [ordered]@{
+                                _type        = 'synthetic'
+                                _source_uuid = if ($payload.id) { [string]$payload.id } else { $ThreadId }
+                                _timestamp   = $timestamp
+                                _turn_id     = $state.CurrentTurnId
+                                reason       = $block.Reason
+                                text         = $block.Text
+                            }
+                        })
+
                     # Older rollouts without origin metadata put bootstrap
                     # context before turn_context.
-                    if (-not $state.AcceptUser -and $null -eq $state.Current) { continue }
-                    $text = script:Get-CodexMessageText $payload
-                    if ([string]::IsNullOrWhiteSpace($text)) { continue }
+                    $text = $null
+                    if ($state.AcceptUser -or $null -ne $state.Current)
+                    {
+                        $text = script:Get-CodexMessageText $payload
+                    }
+                    if ([string]::IsNullOrWhiteSpace($text))
+                    {
+                        foreach ($synthetic in $injected)
+                        {
+                            if ($state.Current) { & $addAtomic $synthetic }
+                            else { [void]$state.PendingSynthetic.Add($synthetic) }
+                        }
+                        continue
+                    }
+                    foreach ($synthetic in $injected) { [void]$state.PendingSynthetic.Add($synthetic) }
 
                     & $closeExchange
                     $xidx = $exchanges.Count
@@ -1307,6 +1378,8 @@ function Get-CodexExchanges
                         _turn_id     = $state.CurrentTurnId
                         text         = $text
                     })
+                    foreach ($held in $state.PendingSynthetic) { [void]$records.Add($held) }
+                    $state.PendingSynthetic.Clear()
                     $state.Current = [ordered]@{
                         _xid            = "$ThreadId-$($xidx.ToString('D4'))"
                         _xidx           = $xidx

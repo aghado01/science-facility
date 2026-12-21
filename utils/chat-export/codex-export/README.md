@@ -177,13 +177,26 @@ during tool use.
 Desktop can store workspace rules, environment details and skill instructions
 as user-role blocks after `turn_context`. The parser checks each block's
 provenance and falls back to `content_item_kinds` to separate injected context
-from the user's own text and images. Older records without those fields keep
-the positional bootstrap check. Adjacent prompt fragments rejoin without
-added whitespace.
+from the user's own text and images. Injected blocks become `synthetic`
+records whose `reason` is the content kind, for example
+`agents_md.instructions` or `additional_content.codex_apps_open_page`, falling
+back to the provenance type. A block joins the exchange of the prompt it
+accompanies. That is the exchange its own message or the turn's next prompt
+opens, or the open exchange when it arrives mid-turn. Context for a turn that
+never has a human prompt is dropped with that turn. Developer-role
+instructions are not user input and are not exported. Older records without
+those fields keep the positional bootstrap check. Adjacent prompt fragments
+rejoin without added whitespace.
 
 Each mid-turn user message opens another exchange. Exchanges in the same
 turn share its completion, interruption or rollback. Tasks initiated solely
 by another thread have no human prompt and do not open an exchange.
+
+Known gap: Codex Desktop can import a conversation from another agent, such
+as Claude Code. It writes that history as user and assistant messages before
+the first `turn_context`, without origin metadata. The positional bootstrap
+check skips those messages, so the imported history is missing from the
+export.
 
 ## Storage and active tasks
 

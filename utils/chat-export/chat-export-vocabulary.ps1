@@ -22,10 +22,11 @@
 #   tool-calls        tool_use + matched result    tool calls + matched output   tool calls + results
 #   tool-results      the result inside each call  the output inside each call   the result inside each call
 #   subagents         subagent transcript turns    sub-agent activity markers    subagent records
-#   synthetic         harness-written user         (none: injected context is    synthetic records
-#                     records (notifications,      discarded while parsing, so   (synthetic_reason)
-#                     side-session notices,        even an empty -Exclude
-#                     command output)              omits it)
+#   synthetic         harness-written user         user-role context the client  synthetic records
+#                     records (notifications,      injected: AGENTS.md, envi-    (synthetic_reason)
+#                     side-session notices,        ronment, skills, app pages,
+#                     command output)              turn notices (reason = its
+#                                                  content kind)
 #   timestamps        times in speaker headers     times in speaker headers      times in speaker headers
 #   session-markers   session/depth comments       (none: no session markers)    (none)
 #                     (Diarized, Dialogue)
