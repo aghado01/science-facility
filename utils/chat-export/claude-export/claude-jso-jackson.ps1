@@ -117,10 +117,21 @@ function New-ClaudeThreadManifest
         Discover all sessions and sidecars for a Claude Code thread.
     .DESCRIPTION
         Given a source directory containing Claude Code JSONL exports, enumerates
-        session files, discovers lateral sidecars (subagents/, tool-results/),
-        and builds an ordered manifest.
+        session files, discovers lateral sidecars (subagents/ including
+        subagents/workflows/wf_*/, tool-results/), and builds an ordered manifest.
 
-        THREAD SCOPING / MOONWALK:
+        CURRENT CLAUDE CODE (2.1.3xx, observed 2026-12):
+        No `.jsonl.idx` sentinel is written. Resuming or forking a session into
+        a new session id starts the new file with a copy of the prior history up
+        to that point (original record uuids, the prior sessionId), and the
+        prior file may keep growing afterwards as its own branch. Each session
+        file is therefore self-contained, and the walk below finds every
+        session to be a one-session chain. That is the correct result: merging
+        the prior file into its successor would splice in the turns the prior
+        branch took after the fork. The sentinel walk remains for transcripts
+        written by older builds.
+
+        THREAD SCOPING / MOONWALK (older builds):
         Sessions are linked into threads via a filesystem-level signal, not
         via pointers inside the JSONL records. Claude Code records carry no
         `parent_session_id`; the only on-disk evidence that two sessions
@@ -278,11 +289,14 @@ function New-ClaudeThreadManifest
 
         if ([System.IO.Directory]::Exists($companionDir))
         {
-            # Subagents
+            # Subagents. Task agents sit directly under subagents/; workflow
+            # agents sit under subagents/workflows/wf_*/. Agent ids are unique
+            # within a session, so one recursive pass names them all.
             $subagentDir = [System.IO.Path]::Combine($companionDir, 'subagents')
             if ([System.IO.Directory]::Exists($subagentDir))
             {
-                $agentJsonls = [System.IO.Directory]::GetFiles($subagentDir, 'agent-*.jsonl')
+                $agentJsonls = [System.IO.Directory]::GetFiles(
+                    $subagentDir, 'agent-*.jsonl', [System.IO.SearchOption]::AllDirectories)
                 foreach ($aj in $agentJsonls)
                 {
                     $agentId = [System.IO.Path]::GetFileNameWithoutExtension($aj)
@@ -768,7 +782,7 @@ function Export-ClaudeThread
         DedupKey           = 'uuid'
         MergedRecords      = $writtenCount
         SessionCount       = $manifest.SessionCount()
-        SubagentCount      = ($snapshots | Where-Object { $_.IsLateral }).Count
+        SubagentCount      = @($snapshots | Where-Object { $_.IsLateral }).Count
         ElapsedSeconds     = [math]::Round($exportStarted.Elapsed.TotalSeconds, 1)
     }
 
@@ -819,9 +833,12 @@ class ClaudeRecordAnnotator
         [string]$sourceFile
     )
     {
-        # Deserialize original element into PSCustomObject
+        # Deserialize original element into PSCustomObject. -DateKind String
+        # keeps ISO strings verbatim: the default DateTime conversion rewrote
+        # "…05.050Z" as "…05.05Z", and the merge stage sorts timestamps as
+        # strings, so same-second records could land out of order.
         $original = [System.Text.Json.JsonSerializer]::Serialize($element, [System.Text.Json.JsonElement])
-        $base = $original | ConvertFrom-Json
+        $base = $original | ConvertFrom-Json -DateKind String
 
         # Build annotation overlay — PSCustomObject, values pass through
         # ConvertTo-Json natively (no escaping needed)
@@ -867,6 +884,10 @@ class ClaudeRecordAnnotator
 #   prompt              human turn text
 #   interjection        human message sent while Claude was working; stays inside
 #                       the open exchange (it does not start a new turn)
+#   synthetic           harness input persisted as a user record (task
+#                       notification, side-session notice, command output); stays
+#                       inside the open exchange; carries `label` (its source).
+#                       See Resolve-ClaudeUserPrompt.
 #   thinking            assistant thinking block (one entry per block)
 #   response            assistant text block (one entry per block). Narration
 #                       blocks carry phase = 'commentary' (see below).
@@ -936,6 +957,125 @@ function script:Test-IsHumanQueuedPrompt
         return ($att.GetProperty('origin').GetProperty('kind').GetString() -eq 'human')
     }
     catch { return $false }
+}
+
+
+function script:Resolve-ClaudeUserPrompt
+{
+    # Classifies a user record that is not a tool-result carrier as the human's
+    # prompt or as synthetic harness input, and returns the text to render.
+    #
+    #   synthetic  origin.kind present and not 'human' (task-notification,
+    #              peer, ...); an origin-less record whose text, once leading
+    #              context blocks are removed, opens with a harness tag
+    #              (<task-notification>, <local-command-stdout|stderr>,
+    #              <side-sessions-event>, <cross-session-message>); or a record
+    #              that held only context blocks (side-session notices, status).
+    #   human      everything else: origin.kind 'human', and prompts from builds
+    #              that predate origin, slash commands (<command-name>) and
+    #              <pasted_content> included.
+    #
+    # The app prepends whole context blocks (<system-reminder>,
+    # <artifact-view-context>) to the human's text, as separate text blocks or
+    # leading the string. Those are removed from the prompt text; a prompt with
+    # no text at all (an image) stays human.
+    #
+    # Returns @{ IsHuman; Text; Label }. Label names the synthetic source.
+    param([System.Text.Json.JsonElement]$el)
+
+    $contextTags = @('system-reminder', 'artifact-view-context')
+    $harnessTags = @('task-notification', 'local-command-stdout', 'local-command-stderr',
+        'side-sessions-event', 'cross-session-message')
+    $ordinal = [System.StringComparison]::Ordinal
+
+    # A whole context block: <tag ...> ... </tag>, nothing outside it.
+    $isContextBlock = {
+        param([string]$text)
+        $tt = $text.Trim()
+        foreach ($tag in $contextTags)
+        {
+            if (($tt.StartsWith("<$tag>", $ordinal) -or $tt.StartsWith("<$tag ", $ordinal)) -and
+                $tt.EndsWith("</$tag>", $ordinal))
+            { return $true }
+        }
+        return $false
+    }
+
+    $originKind = $null
+    try { $originKind = $el.GetProperty('origin').GetProperty('kind').GetString() } catch {}
+
+    # Raw text (all text blocks) and human text (whole reminder blocks dropped).
+    $raw = ''
+    $human = ''
+    [bool]$removedReminder = $false
+    $contentEl = [System.Text.Json.JsonElement]::new()
+    try { $contentEl = $el.GetProperty('message').GetProperty('content') } catch {}
+    if ($contentEl.ValueKind -eq [System.Text.Json.JsonValueKind]::String)
+    {
+        $raw = $contentEl.GetString()
+        $human = $raw
+    }
+    elseif ($contentEl.ValueKind -eq [System.Text.Json.JsonValueKind]::Array)
+    {
+        $rawSb = [System.Text.StringBuilder]::new()
+        $humanSb = [System.Text.StringBuilder]::new()
+        foreach ($block in $contentEl.EnumerateArray())
+        {
+            $bt = $null
+            $t = $null
+            try { $bt = $block.GetProperty('type').GetString() } catch { continue }
+            if ($bt -ne 'text') { continue }
+            try { $t = $block.GetProperty('text').GetString() } catch {}
+            if (-not $t) { continue }
+            [void]$rawSb.Append($t)
+            if (& $isContextBlock $t)
+            {
+                $removedReminder = $true
+                continue
+            }
+            [void]$humanSb.Append($t)
+        }
+        $raw = $rawSb.ToString()
+        $human = $humanSb.ToString()
+    }
+
+    # Leading context blocks inside a string (or the surviving text).
+    [bool]$stripping = $true
+    while ($stripping)
+    {
+        $stripping = $false
+        $lead = $human.TrimStart()
+        foreach ($tag in $contextTags)
+        {
+            if (-not ($lead.StartsWith("<$tag>", $ordinal) -or $lead.StartsWith("<$tag ", $ordinal))) { continue }
+            $close = "</$tag>"
+            $end = $lead.IndexOf($close, $ordinal)
+            if ($end -lt 0) { break }
+            $human = $lead.Substring($end + $close.Length)
+            $removedReminder = $true
+            $stripping = $true
+            break
+        }
+    }
+    if ($removedReminder) { $human = $human.Trim() }
+
+    $synthetic = { param($label) @{ IsHuman = $false; Text = $raw; Label = $label } }
+
+    if ($originKind -and $originKind -ne 'human') { return (& $synthetic $originKind) }
+
+    if (-not $originKind)
+    {
+        $lead = $human.TrimStart()
+        foreach ($tag in $harnessTags)
+        {
+            if ($lead.StartsWith("<$tag>", $ordinal) -or $lead.StartsWith("<$tag ", $ordinal))
+            { return (& $synthetic $tag) }
+        }
+    }
+
+    if ($removedReminder -and $human.Length -eq 0) { return (& $synthetic 'system-reminder') }
+
+    return @{ IsHuman = $true; Text = $human; Label = $null }
 }
 
 
@@ -1016,7 +1156,7 @@ function script:Build-ToolCallRecord
     {
         $inputJson = [System.Text.Json.JsonSerializer]::Serialize(
             $inputEl, [System.Text.Json.JsonElement])
-        $inputObj = $inputJson | ConvertFrom-Json
+        $inputObj = $inputJson | ConvertFrom-Json -DateKind String
     }
 
     $record = [ordered]@{
@@ -1045,7 +1185,7 @@ function script:Build-ToolCallRecord
         {
             $resultContentJson = [System.Text.Json.JsonSerializer]::Serialize(
                 $resultContentEl, [System.Text.Json.JsonElement])
-            $resultContentObj = $resultContentJson | ConvertFrom-Json
+            $resultContentObj = $resultContentJson | ConvertFrom-Json -DateKind String
         }
 
         $record.response = [ordered]@{
@@ -1143,39 +1283,26 @@ function script:Decompose-Record
     # --- User prompt record ---
     if ($recType -eq 'user' -and -not (script:Test-IsToolResultCarrier $el))
     {
-        $text = $null
-        try
+        $userPrompt = script:Resolve-ClaudeUserPrompt $el
+        if ($userPrompt.IsHuman)
         {
-            $contentEl = $el.GetProperty('message').GetProperty('content')
-            if ($contentEl.ValueKind -eq [System.Text.Json.JsonValueKind]::String)
-            {
-                $text = $contentEl.GetString()
-            }
-            elseif ($contentEl.ValueKind -eq [System.Text.Json.JsonValueKind]::Array)
-            {
-                $sb = [System.Text.StringBuilder]::new()
-                foreach ($block in $contentEl.EnumerateArray())
-                {
-                    $bt = $null
-                    try { $bt = $block.GetProperty('type').GetString() } catch { continue }
-                    if ($bt -eq 'text')
-                    {
-                        $t = $null
-                        try { $t = $block.GetProperty('text').GetString() } catch {}
-                        if ($t) { [void]$sb.Append($t) }
-                    }
-                }
-                $text = $sb.ToString()
-            }
+            $atomics.Add([ordered]@{
+                    _type        = 'prompt'
+                    _source_uuid = $srcUuid
+                    _timestamp   = $ts
+                    text         = $userPrompt.Text
+                })
         }
-        catch {}
-
-        $atomics.Add([ordered]@{
-                _type        = 'prompt'
-                _source_uuid = $srcUuid
-                _timestamp   = $ts
-                text         = $text
-            })
+        elseif ($userPrompt.Text -and $userPrompt.Text.Trim().Length -gt 0)
+        {
+            $atomics.Add([ordered]@{
+                    _type        = 'synthetic'
+                    _source_uuid = $srcUuid
+                    _timestamp   = $ts
+                    label        = $userPrompt.Label
+                    text         = $userPrompt.Text
+                })
+        }
         return $atomics
     }
 
@@ -1506,17 +1633,23 @@ function Get-ClaudeExchanges
                 if ($m -and $m -ne '<synthetic>') { $xModel = $m }
             }
 
-            $isPromptBoundary = (
+            $isUserInput = (
                 $recType -eq 'user' -and
                 -not $isLateral -and
                 -not (script:Test-IsToolResultCarrier $el)
             )
 
-            # A human mid-turn message stays inside the open exchange. Only when
-            # no exchange is open yet does it open one, so the human's words are
-            # never discarded with the pre-prompt preamble.
+            # Only the human's own prompt starts a turn. Synthetic user records
+            # (task notifications, side-session notices, command output) stay
+            # inside the open exchange, as Claude's continued work answers them.
+            $isPromptBoundary = $isUserInput -and (script:Resolve-ClaudeUserPrompt $el).IsHuman
+
+            # A human mid-turn message or a synthetic record stays inside the
+            # open exchange. Only when no exchange is open yet does it open one,
+            # so it is never discarded with the pre-prompt preamble.
             if (-not $isPromptBoundary -and $null -eq $currentRecords -and
-                $recType -eq 'attachment' -and (script:Test-IsHumanQueuedPrompt $el))
+                ($isUserInput -or
+                    ($recType -eq 'attachment' -and (script:Test-IsHumanQueuedPrompt $el))))
             {
                 $isPromptBoundary = $true
             }

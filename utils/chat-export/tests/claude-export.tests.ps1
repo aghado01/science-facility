@@ -344,6 +344,57 @@ function New-ClaudeMidTurnFixtureRecords
     )
 }
 
+function New-ClaudeInjectedFixtureRecords
+{
+    # User records the harness writes: task notifications, side-session notices,
+    # local command output, beside human prompts that carry a leading
+    # system-reminder, an origin-less prompt (older builds), a slash command,
+    # and an image-only prompt.
+    param([string]$SessionId)
+
+    $s = $SessionId
+    $user = { param($uuid, $ts, $content, $kind)
+        $fields = [ordered]@{ message = [ordered]@{ role = 'user'; content = $content } }
+        if ($kind) { $fields.origin = [ordered]@{ kind = $kind } }
+        New-FixtureRecord $s 'user' $uuid $ts $fields
+    }
+    $reply = { param($uuid, $ts, $text)
+        New-FixtureRecord $s 'assistant' $uuid $ts ([ordered]@{
+                message = New-AssistantMessage -MessageId "msg_$uuid" -StopReason 'end_turn' -Content ([ordered]@{
+                        type = 'text'; text = $text
+                    })
+            })
+    }
+
+    return @(
+        (& $user 'a1000000-0000-0000-0000-000000000001' '2026-12-21T00:00:00.000Z' @(
+                [ordered]@{ type = 'text'; text = "<system-reminder>`nLinked sessions now`n</system-reminder>" },
+                [ordered]@{ type = 'text'; text = 'real question' }) 'human'),
+        (& $reply 'a2000000-0000-0000-0000-000000000001' '2026-12-21T00:00:01.000Z' 'answer one'),
+        (& $user 'a1000000-0000-0000-0000-000000000002' '2026-12-21T00:00:02.000Z' `
+            '<task-notification>bg done</task-notification>' 'task-notification'),
+        (& $reply 'a2000000-0000-0000-0000-000000000002' '2026-12-21T00:00:03.000Z' 'noting the task'),
+        (& $user 'a1000000-0000-0000-0000-000000000003' '2026-12-21T00:00:04.000Z' `
+            "<system-reminder>`nThe session you started finished a turn.`n</system-reminder>" $null),
+        (& $reply 'a2000000-0000-0000-0000-000000000003' '2026-12-21T00:00:05.000Z' 'side session ok'),
+        (& $user 'a1000000-0000-0000-0000-000000000008' '2026-12-21T00:00:05.500Z' `
+            "<system-reminder>`nLinked`n</system-reminder>`n`n<side-sessions-event>None working</side-sessions-event>" $null),
+        (& $user 'a1000000-0000-0000-0000-000000000009' '2026-12-21T00:00:05.700Z' `
+            '<cross-session-message from="local_x">peer says hi</cross-session-message>' $null),
+        (& $user 'a1000000-0000-0000-0000-000000000004' '2026-12-21T00:00:06.000Z' `
+            '<local-command-stdout>Set model</local-command-stdout>' $null),
+        (& $user 'a1000000-0000-0000-0000-000000000005' '2026-12-21T00:00:07.000Z' `
+            "<artifact-view-context artifact=`"x`">{}</artifact-view-context><system-reminder>ctx</system-reminder>`n`nsecond question" $null),
+        (& $reply 'a2000000-0000-0000-0000-000000000005' '2026-12-21T00:00:08.000Z' 'answer two'),
+        (& $user 'a1000000-0000-0000-0000-000000000006' '2026-12-21T00:00:09.000Z' `
+            '<command-name>/chat-export</command-name>' $null),
+        (& $reply 'a2000000-0000-0000-0000-000000000006' '2026-12-21T00:00:10.000Z' 'exported'),
+        (& $user 'a1000000-0000-0000-0000-000000000007' '2026-12-21T00:00:11.000Z' @(
+                [ordered]@{ type = 'image'; source = [ordered]@{ type = 'base64'; media_type = 'image/png'; data = 'AAAA' } }) 'human'),
+        (& $reply 'a2000000-0000-0000-0000-000000000007' '2026-12-21T00:00:12.000Z' 'saw the image')
+    )
+}
+
 function Assert-InOrder
 {
     param(
@@ -517,6 +568,91 @@ try
     Assert-InOrder $diarizedMd @('**Aipithicus**', '**Aipithicus** (mid-turn)', 'also check the tests',
         '**Claude**', 'review complete') `
         'Diarized gives interjections their own speaker block'
+
+    # Harness-written user records are synthetic: they neither open an exchange
+    # nor render as the human's prompt; reminder blocks leave prompt text.
+    $injSource = Join-Path $tempRoot 'inj-source'
+    $injWork = Join-Path $tempRoot 'inj-work'
+    [void][System.IO.Directory]::CreateDirectory($injSource)
+    $injSession = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'
+    Write-FixtureJsonl `
+        -Path (Join-Path $injSource "$injSession.jsonl") `
+        -Records (New-ClaudeInjectedFixtureRecords -SessionId $injSession)
+    $inj = Export-ClaudeThread -SourceDir $injSource -WorkingDir $injWork `
+        -SessionIds @($injSession) -OutputPrefix 'fixture'
+    Assert-True ([System.IO.File]::ReadAllText($inj.MergedPath).Contains(
+            '"timestamp":"2026-12-21T00:00:05.000Z"')) `
+        'merged timestamps stay verbatim (no DateTime round-trip)'
+    $injExchanges = Get-ClaudeExchanges -MergedJsonlPath $inj.MergedPath -ThreadId $injSession
+    Assert-Equal $injExchanges.Count 4 'only human prompts open exchanges'
+    $inj0 = @($injExchanges[0].records)
+    Assert-Equal (($inj0 | ForEach-Object { $_._type }) -join ',') `
+        'prompt,response,synthetic,response,synthetic,response,synthetic,synthetic,synthetic' `
+        'synthetic records stay inside the open exchange'
+    Assert-Equal $inj0[0].text 'real question' 'array system-reminder block leaves the prompt'
+    Assert-Equal (($inj0 | Where-Object { $_._type -eq 'synthetic' } | ForEach-Object { $_.label }) -join ',') `
+        'task-notification,system-reminder,side-sessions-event,cross-session-message,local-command-stdout' `
+        'synthetic labels name their source'
+    Assert-Equal @($injExchanges[1].records)[0].text 'second question' `
+        'leading artifact-view-context and reminder blocks leave the prompt'
+    Assert-Equal @($injExchanges[2].records)[0].text '<command-name>/chat-export</command-name>' `
+        'slash command stays a human prompt'
+    Assert-Equal @($injExchanges[3].records)[0]._type 'prompt' 'image-only prompt stays human'
+
+    $injPath = (Export-ClaudeExchanges -Exchanges $injExchanges -WorkingDir $injWork `
+            -ThreadId $injSession -OutputPrefix 'fixture').ExchangesPath
+    $injDefault = ConvertTo-ClaudeMarkdownV2 -ExchangesJsonlPath $injPath
+    Assert-InOrder $injDefault @('# real question', 'answer one', 'noting the task', 'side session ok',
+        '# second question', 'answer two', 'saw the image') 'default export keeps human turns only'
+    foreach ($leak in @('bg done', 'finished a turn', 'Set model', 'Linked sessions now', 'system-reminder',
+            'None working', 'peer says hi', 'artifact-view-context'))
+    {
+        Assert-True (-not $injDefault.Contains($leak)) "default export omits synthetic '$leak'"
+    }
+    $injFull = ConvertTo-ClaudeMarkdownV2 -ExchangesJsonlPath $injPath -Exclude @()
+    Assert-InOrder $injFull @('answer one', '> **[task-notification]**', 'bg done', 'noting the task',
+        '> **[system-reminder]**', 'side session ok', '> **[local-command-stdout]**', '# second question') `
+        'synthetic records render in place when included'
+
+    # Workflow subagents live one level deeper than task subagents.
+    $subSource = Join-Path $tempRoot 'sub-source'
+    $subWork = Join-Path $tempRoot 'sub-work'
+    $subSession = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+    $topDir = Join-Path $subSource "$subSession\subagents"
+    $wfDir = Join-Path $topDir 'workflows\wf_fixture-001'
+    [void][System.IO.Directory]::CreateDirectory($wfDir)
+    Write-FixtureJsonl -Path (Join-Path $subSource "$subSession.jsonl") -Records @(
+        (New-FixtureRecord $subSession 'user' 'b1000000-0000-0000-0000-000000000001' '2026-12-21T01:00:00.000Z' ([ordered]@{
+                    message = [ordered]@{ role = 'user'; content = 'run the agents' }
+                })),
+        (New-FixtureRecord $subSession 'assistant' 'b2000000-0000-0000-0000-000000000001' '2026-12-21T01:00:09.000Z' ([ordered]@{
+                    message = New-AssistantMessage -MessageId 'msg_sub' -StopReason 'end_turn' -Content ([ordered]@{
+                            type = 'text'; text = 'agents finished'
+                        })
+                })))
+    foreach ($agent in @(
+            @{ Dir = $topDir; Id = 'agent-a0top'; Type = 'general-purpose'; Text = 'top agent report'; Ts = '2026-12-21T01:00:02.000Z' },
+            @{ Dir = $wfDir; Id = 'agent-a0wf'; Type = 'workflow-subagent'; Text = 'workflow agent report'; Ts = '2026-12-21T01:00:04.000Z' }))
+    {
+        Write-FixtureJsonl -Path (Join-Path $agent.Dir "$($agent.Id).jsonl") -Records @(
+            (New-FixtureRecord $subSession 'assistant' ([guid]::NewGuid().ToString()) $agent.Ts ([ordered]@{
+                        isSidechain = $true
+                        message     = New-AssistantMessage -MessageId "msg_$($agent.Id)" -StopReason 'end_turn' -Content ([ordered]@{
+                                type = 'text'; text = $agent.Text
+                            })
+                    })))
+        [System.IO.File]::WriteAllText((Join-Path $agent.Dir "$($agent.Id).meta.json"),
+            (ConvertTo-CanonicalJson -InputObject ([ordered]@{ agentType = $agent.Type; description = 'fixture' }) -Compress))
+    }
+    $sub = Export-ClaudeThread -SourceDir $subSource -WorkingDir $subWork `
+        -SessionIds @($subSession) -OutputPrefix 'fixture'
+    Assert-Equal $sub.Stats.SubagentCount 2 'task and workflow subagents are both discovered'
+    $subPath = (Export-ClaudeExchanges `
+            -Exchanges (Get-ClaudeExchanges -MergedJsonlPath $sub.MergedPath -ThreadId $subSession) `
+            -WorkingDir $subWork -ThreadId $subSession -OutputPrefix 'fixture').ExchangesPath
+    Assert-InOrder (ConvertTo-ClaudeMarkdownV2 -ExchangesJsonlPath $subPath -Exclude @()) `
+        @('# run the agents', 'agents finished', 'workflow-subagent', 'workflow agent report') `
+        'workflow subagent turns render with their agent type'
 
     Write-Host "PASS: $script:AssertionCount Claude export assertions" -ForegroundColor Green
 }

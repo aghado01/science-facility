@@ -33,7 +33,9 @@
     synthetic, timestamps, session-markers, exchange-markers.
 
     commentary is Claude's mid-turn progress narration (the same token as the
-    Codex and Grok exporters). Messages the user sent mid-turn are always kept.
+    Codex and Grok exporters). synthetic is harness input recorded as user
+    messages (task notifications, side-session notices, command output).
+    Messages the user sent mid-turn are always kept.
 
     1. The user may request specific override of default settings — e.g. `-Exclude thinking,synthetic` keeps tool calls and results,
     2. `-Exclude @()` keeps everything.

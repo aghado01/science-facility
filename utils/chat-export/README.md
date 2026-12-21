@@ -21,7 +21,11 @@ path or paths without reading the generated transcript back into model context.
 
 The Claude merge stage deduplicates copied continuation history by record UUID.
 It retains distinct thinking, text, and tool-use records even when Claude assigns
-them the same response `message.id`.
+them the same response `message.id`. Older Claude Code builds linked a continued
+session to its successor with a `.jsonl.idx` sentinel, and the exporter merges
+such chains. Current builds write no sentinel. A resumed or forked session
+starts its file with a copy of the prior history, and the prior can keep going
+as its own branch. Each session therefore exports self-contained.
 
 Claude Code stores a message the user sends while Claude is working only as an
 attachment (`queued_command`, `commandMode: prompt`, `origin.kind: human`). The
@@ -31,6 +35,16 @@ origin-less ones. The export renders it inside the open exchange as a
 Code stores as a `thinking` block on a `staysIfReplyIsCut` record becomes a
 `response` with `phase: commentary`. The `commentary` token governs it, as it
 does for Codex and Grok, and the default profile excludes it.
+
+Only the human's own prompt starts a Claude exchange. User records the harness
+writes are `synthetic`: they stay inside the open exchange, render as a quoted
+`**[label]**` block, and the default profile excludes them. These are records
+with a non-human `origin.kind`, or older origin-less records opening with
+`<task-notification>`, `<local-command-stdout>`, `<side-sessions-event>` or
+`<cross-session-message>`. Leading `<system-reminder>` and
+`<artifact-view-context>` blocks are stripped from prompt text. Subagent
+discovery includes workflow agents under `subagents/workflows/wf_*/`. Merged
+JSONL keeps source timestamps verbatim, which the chronological sort relies on.
 
 Provider adapters own source discovery, continuation/segment reconstruction,
 and provider-record parsing. They hand downstream code an asserted frozen-source

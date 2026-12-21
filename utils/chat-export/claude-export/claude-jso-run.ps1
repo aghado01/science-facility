@@ -94,6 +94,12 @@
 #   Leaf UUIDs are the dispatch targets; prior UUIDs are omitted (Export-ClaudeThread
 #   auto-discovers them via New-ClaudeThreadManifest -SessionIds).
 #
+#   Current Claude Code writes no sentinel: a resumed or forked session's file
+#   opens with a copy of the prior history, and the prior may continue as its
+#   own branch. Every session is then its own chain and exports self-contained;
+#   a batch renders shared pre-fork history once per branch, which is correct.
+#   The sentinel walk serves transcripts from older builds.
+#
 # DEPENDENCIES (always re-sourced on load)
 #   claude-jso-jackson.ps1, claude-jso-markdown-v2.ps1
 # -----------------------------------------------------------------------
@@ -433,6 +439,9 @@ function Get-ClaudeThreadPlan
         A session with a .jsonl.idx sentinel has been continued by a newer
         session. Walk sessions sorted by LastWriteTimeUtc and accumulate into
         the current chain until a session without a sentinel closes it.
+        Current Claude Code writes no sentinel (a resumed session's file
+        carries a copy of the prior history instead), so on its transcripts
+        every session is a one-session chain.
 
         The returned LeafUuids are the correct dispatch targets for
         Invoke-ClaudeThreadExport: Export-ClaudeThread will auto-discover all

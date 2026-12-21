@@ -38,7 +38,10 @@
 #   tool-calls       tool_call records (entire call + result)
 #   tool-results     response sub-object within tool_call (call shown, result hidden)
 #   subagents        subagent atomic records
-#   synthetic        no-op in v2 (synthetic records filtered at merge stage)
+#   synthetic        harness input persisted as user records (task notifications,
+#                    side-session notices, local command output, reminder-only
+#                    records), rendered as a quoted **[label]** block in place.
+#                    isMeta records are still dropped at the merge stage.
 #   timestamps       per-exchange timestamp in speaker header
 #   session-markers  <!-- session uuid depth:N --> HTML comments (Diarized/Dialogue only)
 #   exchange-markers <!-- xid: ... --> HTML comments at exchange boundaries
@@ -241,6 +244,27 @@ function ConvertTo-ClaudeMarkdownV2
                         }
                     }
 
+                    'synthetic'
+                    {
+                        if (-not $ex.Contains('synthetic'))
+                        {
+                            $text = $null
+                            $label = $null
+                            try { $text = $rec.GetProperty('text').GetString() } catch {}
+                            try { $label = $rec.GetProperty('label').GetString() } catch {}
+                            if ($text -and $text.Trim().Length -gt 0)
+                            {
+                                if (-not $label) { $label = 'synthetic' }
+                                $segment = @{
+                                    Synthetic = script:Quote-V2MarkdownBlock "**[$label]**`n`n$($text.TrimEnd())"
+                                    Internal  = [System.Text.StringBuilder]::new()
+                                    Response  = [System.Text.StringBuilder]::new()
+                                }
+                                $segments.Add($segment)
+                            }
+                        }
+                    }
+
                     'thinking'
                     {
                         if (-not $ex.Contains('thinking'))
@@ -338,7 +362,7 @@ function ConvertTo-ClaudeMarkdownV2
                     [void]$segContent.Append($seg.ResponseText)
                 }
                 $seg.ContentText = $segContent.ToString().Trim()
-                if ($seg.Interjection -or $seg.ContentText.Length -gt 0) { $hasRenderable = $true }
+                if ($seg.Interjection -or $seg.Synthetic -or $seg.ContentText.Length -gt 0) { $hasRenderable = $true }
             }
 
             # Skip exchange if nothing renderable survived exclusions
@@ -389,6 +413,10 @@ function ConvertTo-ClaudeMarkdownV2
                             { "**$humanLabel** (mid-turn) · $($seg.Timestamp)" } else { "**$humanLabel** (mid-turn)" }
                             [void]$doc.Append("---`n`n$speakerLine`n`n$($seg.Interjection)`n`n")
                         }
+                        if ($seg.Synthetic)
+                        {
+                            [void]$doc.Append("---`n`n$($seg.Synthetic)`n`n")
+                        }
                         if ($seg.ContentText.Length -gt 0)
                         {
                             [void]$doc.Append("---`n`n**Claude**`n`n$($seg.ContentText)`n`n")
@@ -420,6 +448,10 @@ function ConvertTo-ClaudeMarkdownV2
                             { "$humanLabel (mid-turn) [$($seg.Timestamp)]:" } else { "$humanLabel (mid-turn):" }
                             [void]$doc.Append("---`n`n$speakerLine`n`n$($seg.Interjection)`n`n")
                         }
+                        if ($seg.Synthetic)
+                        {
+                            [void]$doc.Append("---`n`n$($seg.Synthetic)`n`n")
+                        }
                         if ($seg.ContentText.Length -gt 0)
                         {
                             [void]$doc.Append("---`n`nClaude:`n`n$($seg.ContentText)`n`n")
@@ -448,6 +480,10 @@ function ConvertTo-ClaudeMarkdownV2
                             $humanLabel = if ($xchUserLabel) { $xchUserLabel } else { 'Human' }
                             [void]$doc.Append((script:Quote-V2MarkdownBlock (
                                         "**$humanLabel (mid-turn)**`n`n$($seg.Interjection)")) + "`n`n")
+                        }
+                        if ($seg.Synthetic)
+                        {
+                            [void]$doc.Append("$($seg.Synthetic)`n`n")
                         }
                         if ($seg.ContentText.Length -gt 0)
                         {
@@ -484,6 +520,10 @@ function ConvertTo-ClaudeMarkdownV2
                             $humanLabel = if ($xchUserLabel) { $xchUserLabel } else { 'Human' }
                             [void]$doc.Append((script:Quote-V2MarkdownBlock (
                                         "**$humanLabel (mid-turn)**`n`n$($seg.Interjection)")) + "`n`n")
+                        }
+                        if ($seg.Synthetic)
+                        {
+                            [void]$doc.Append("$($seg.Synthetic)`n`n")
                         }
                         if ($seg.InternalText.Length -gt 0)
                         {
