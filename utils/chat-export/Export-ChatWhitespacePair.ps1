@@ -201,10 +201,6 @@ else
         throw ('No Claude session id. $env:CLAUDE_CODE_SESSION_ID is empty and ' +
             '-SessionId was not supplied.')
     }
-    if ($Exclude -contains 'commentary')
-    {
-        throw "Claude exports do not support the 'commentary' exclusion token."
-    }
 
     . "$PSScriptRoot\claude-export\claude-jso-run.ps1"
     $freezeResult = Invoke-ClaudeThreadExport `

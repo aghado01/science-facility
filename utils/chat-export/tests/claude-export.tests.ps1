@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\..\claude-export\claude-jso-jackson.ps1"
+. "$PSScriptRoot\..\claude-export\claude-jso-markdown-v2.ps1"
 
 [int]$script:AssertionCount = 0
 
@@ -226,6 +227,142 @@ function New-ClaudeFixtureRecords
     return $records.ToArray()
 }
 
+function New-FixtureRecord
+{
+    param(
+        [string]$SessionId,
+        [string]$Type,
+        [string]$Uuid,
+        [string]$Timestamp,
+        [System.Collections.IDictionary]$Fields
+    )
+
+    $record = [ordered]@{
+        parentUuid  = $null
+        isSidechain = $false
+        userType    = 'external'
+        cwd         = 'D:\fixture'
+        sessionId   = $SessionId
+        version     = 'test'
+        gitBranch   = 'main'
+        type        = $Type
+    }
+    foreach ($key in $Fields.Keys) { $record[$key] = $Fields[$key] }
+    $record.uuid = $Uuid
+    $record.timestamp = $Timestamp
+    return $record
+}
+
+function New-QueuedCommand
+{
+    param(
+        [object]$Prompt,
+        [string]$CommandMode = 'prompt',
+        [object]$OriginKind = 'human'
+    )
+
+    $attachment = [ordered]@{
+        type        = 'queued_command'
+        prompt      = $Prompt
+        commandMode = $CommandMode
+    }
+    if ($null -ne $OriginKind) { $attachment.origin = [ordered]@{ kind = $OriginKind } }
+    return [ordered]@{ attachment = $attachment }
+}
+
+function New-ClaudeMidTurnFixtureRecords
+{
+    # Current Claude Code persistence shapes: narration stored as a thinking
+    # block on a staysIfReplyIsCut record, and human mid-turn messages stored
+    # only as queued_command attachments, beside look-alikes that must not pass.
+    param([string]$SessionId)
+
+    $s = $SessionId
+    $narration = { param($text) [ordered]@{
+            staysIfReplyIsCut = $true
+            thinkingDisplay   = 'updates'
+            message           = New-AssistantMessage -MessageId 'msg_mid_1' -Content ([ordered]@{
+                    type = 'thinking'; thinking = $text; signature = 'sig-narration'
+                })
+        } }
+
+    return @(
+        (New-FixtureRecord $s 'user' '50000000-0000-0000-0000-000000000001' '2026-12-20T00:00:00.000Z' ([ordered]@{
+                    message = [ordered]@{ role = 'user'; content = 'start the review' }
+                    origin  = [ordered]@{ kind = 'human' }
+                })),
+        (New-FixtureRecord $s 'assistant' '60000000-0000-0000-0000-000000000001' '2026-12-20T00:00:01.000Z' (
+            & $narration 'Reading the parser first')),
+        (New-FixtureRecord $s 'assistant' '60000000-0000-0000-0000-000000000002' '2026-12-20T00:00:01.000Z' ([ordered]@{
+                    message = New-AssistantMessage -MessageId 'msg_mid_1' -Content ([ordered]@{
+                            type = 'thinking'; thinking = 'private reasoning'; signature = 'sig-thinking'
+                        })
+                })),
+        (New-FixtureRecord $s 'assistant' '60000000-0000-0000-0000-000000000003' '2026-12-20T00:00:01.000Z' ([ordered]@{
+                    message = New-AssistantMessage -MessageId 'msg_mid_1' -Content ([ordered]@{
+                            type = 'tool_use'; id = 'toolu_mid_read'; name = 'Read'
+                            input = [ordered]@{ file_path = 'D:\fixture\parser.ps1' }
+                        })
+                })),
+        (New-FixtureRecord $s 'attachment' '70000000-0000-0000-0000-000000000001' '2026-12-20T00:00:02.000Z' (
+            New-QueuedCommand -Prompt 'also check the tests')),
+        (New-FixtureRecord $s 'attachment' '70000000-0000-0000-0000-000000000002' '2026-12-20T00:00:02.100Z' (
+            New-QueuedCommand -Prompt 'peer session note' -OriginKind 'peer')),
+        (New-FixtureRecord $s 'attachment' '70000000-0000-0000-0000-000000000003' '2026-12-20T00:00:02.200Z' (
+            New-QueuedCommand -Prompt '<task-notification>done</task-notification>' `
+                -CommandMode 'task-notification' -OriginKind 'task-notification')),
+        (New-FixtureRecord $s 'attachment' '70000000-0000-0000-0000-000000000004' '2026-12-20T00:00:02.300Z' (
+            New-QueuedCommand -Prompt '<system-reminder>origin-less reminder</system-reminder>' -OriginKind $null)),
+        (New-FixtureRecord $s 'attachment' '70000000-0000-0000-0000-000000000005' '2026-12-20T00:00:02.400Z' ([ordered]@{
+                    attachment = [ordered]@{ type = 'hook_success'; content = 'hook output' }
+                })),
+        (New-FixtureRecord $s 'user' '80000000-0000-0000-0000-000000000001' '2026-12-20T00:00:03.000Z' ([ordered]@{
+                    message = [ordered]@{
+                        role    = 'user'
+                        content = @([ordered]@{
+                                type = 'tool_result'; tool_use_id = 'toolu_mid_read'
+                                content = 'parser body'; is_error = $false
+                            })
+                    }
+                })),
+        (New-FixtureRecord $s 'assistant' '90000000-0000-0000-0000-000000000001' '2026-12-20T00:00:04.000Z' (
+            & $narration '')),
+        (New-FixtureRecord $s 'assistant' '90000000-0000-0000-0000-000000000002' '2026-12-20T00:00:05.000Z' ([ordered]@{
+                    message = New-AssistantMessage -MessageId 'msg_mid_2' -StopReason 'end_turn' -Content ([ordered]@{
+                            type = 'text'; text = 'review complete'
+                        })
+                })),
+        (New-FixtureRecord $s 'attachment' '70000000-0000-0000-0000-000000000006' '2026-12-20T00:00:06.000Z' (
+            New-QueuedCommand -Prompt @(
+                [ordered]@{ type = 'text'; text = "<system-reminder>`nLinked sessions now`n</system-reminder>" },
+                [ordered]@{ type = 'text'; text = 'one more thing' }))),
+        (New-FixtureRecord $s 'assistant' '90000000-0000-0000-0000-000000000003' '2026-12-20T00:00:07.000Z' ([ordered]@{
+                    message = New-AssistantMessage -MessageId 'msg_mid_3' -StopReason 'end_turn' -Content ([ordered]@{
+                            type = 'text'; text = 'noted'
+                        })
+                }))
+    )
+}
+
+function Assert-InOrder
+{
+    param(
+        [string]$Text,
+        [string[]]$Needles,
+        [string]$Label
+    )
+
+    $script:AssertionCount++
+    $last = -1
+    foreach ($needle in $Needles)
+    {
+        $at = $Text.IndexOf($needle, [System.StringComparison]::Ordinal)
+        if ($at -lt 0) { throw "$Label — '$needle' not found." }
+        if ($at -le $last) { throw "$Label — '$needle' is out of order." }
+        $last = $at
+    }
+}
+
 function Write-FixtureJsonl
 {
     param(
@@ -319,6 +456,67 @@ try
     Assert-Equal ((@($chainExchanges[1].records) | ForEach-Object { $_._type }) -join ',') `
         'prompt,response' `
         'continued session appends its new exchange'
+
+    # Mid-turn content in the current persistence format: human messages sent
+    # while Claude works (queued_command attachments) and narration (thinking
+    # blocks on staysIfReplyIsCut records).
+    $midSource = Join-Path $tempRoot 'mid-source'
+    $midWork = Join-Path $tempRoot 'mid-work'
+    [void][System.IO.Directory]::CreateDirectory($midSource)
+    $midSession = 'dddddddd-dddd-dddd-dddd-dddddddddddd'
+    Write-FixtureJsonl `
+        -Path (Join-Path $midSource "$midSession.jsonl") `
+        -Records (New-ClaudeMidTurnFixtureRecords -SessionId $midSession)
+
+    $mid = Export-ClaudeThread `
+        -SourceDir $midSource `
+        -WorkingDir $midWork `
+        -SessionIds @($midSession) `
+        -OutputPrefix 'fixture'
+    Assert-Equal $mid.Stats.AfterFilter 10 `
+        'merge admits human queued prompts and rejects peer, notification, origin-less and other attachments'
+
+    $midExchanges = Get-ClaudeExchanges -MergedJsonlPath $mid.MergedPath -ThreadId $midSession
+    Assert-Equal $midExchanges.Count 1 'mid-turn messages do not open new exchanges'
+    $midRecords = @($midExchanges[0].records)
+    Assert-Equal (($midRecords | ForEach-Object { $_._type }) -join ',') `
+        'prompt,response,thinking,tool_call,interjection,response,interjection,response' `
+        'mid-turn atoms keep chronological order'
+    Assert-Equal $midRecords[1].phase 'commentary' 'narration becomes a commentary-phase response'
+    Assert-Equal $midRecords[1].text 'Reading the parser first' 'narration text is kept'
+    Assert-Equal $midRecords[2].text 'private reasoning' 'unflagged thinking stays thinking'
+    Assert-Equal $midRecords[4].text 'also check the tests' 'string queued prompt text'
+    Assert-Equal $midRecords[6].text 'one more thing' 'array queued prompt drops system-reminder blocks'
+
+    $midExport = Export-ClaudeExchanges -Exchanges $midExchanges `
+        -WorkingDir $midWork -ThreadId $midSession -OutputPrefix 'fixture'
+    $midPath = $midExport.ExchangesPath
+
+    $defaultMd = ConvertTo-ClaudeMarkdownV2 -ExchangesJsonlPath $midPath
+    Assert-InOrder $defaultMd @('# start the review', '**Aipithicus (mid-turn)**',
+        'also check the tests', 'review complete', 'one more thing', 'noted') `
+        'default Structural export renders interjections in order'
+    Assert-True (-not $defaultMd.Contains('Reading the parser first')) 'default profile excludes commentary'
+    foreach ($leak in @('peer session note', 'task-notification', 'origin-less reminder',
+            'Linked sessions now', 'hook output', 'private reasoning'))
+    {
+        Assert-True (-not $defaultMd.Contains($leak)) "default export omits '$leak'"
+    }
+
+    $commentaryMd = ConvertTo-ClaudeMarkdownV2 -ExchangesJsonlPath $midPath `
+        -Exclude @('thinking', 'tool-calls', 'tool-results')
+    Assert-InOrder $commentaryMd @('Reading the parser first', 'also check the tests', 'review complete') `
+        'commentary renders when only thinking is excluded'
+
+    $houseMd = ConvertTo-ClaudeMarkdownV2 -ExchangesJsonlPath $midPath -Format House -Exclude @()
+    Assert-InOrder $houseMd @('**[commentary]**', 'Reading the parser first', '**[thinking]**',
+        'also check the tests', 'review complete', 'one more thing', '**Final response**', 'noted') `
+        'House quotes commentary and keeps the last segment as the final response'
+
+    $diarizedMd = ConvertTo-ClaudeMarkdownV2 -ExchangesJsonlPath $midPath -Format Diarized
+    Assert-InOrder $diarizedMd @('**Aipithicus**', '**Aipithicus** (mid-turn)', 'also check the tests',
+        '**Claude**', 'review complete') `
+        'Diarized gives interjections their own speaker block'
 
     Write-Host "PASS: $script:AssertionCount Claude export assertions" -ForegroundColor Green
 }

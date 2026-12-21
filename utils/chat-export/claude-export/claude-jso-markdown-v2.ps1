@@ -33,6 +33,8 @@
 # COMPONENT TOKENS (for -Exclude)
 # --------------------------------
 #   thinking         assistant thinking blocks
+#   commentary       narration: mid-turn progress notes (response records with
+#                    phase = 'commentary'); same token as the Codex/Grok renderer
 #   tool-calls       tool_call records (entire call + result)
 #   tool-results     response sub-object within tool_call (call shown, result hidden)
 #   subagents        subagent atomic records
@@ -42,8 +44,15 @@
 #   exchange-markers <!-- xid: ... --> HTML comments at exchange boundaries
 #
 # DEFAULT PROFILE: model-feeding
-#   Excludes thinking, tool-calls, tool-results, subagents, synthetic, timestamps,
-#   session-markers, and exchange-markers. Produces a clean Human / Claude dialogue.
+#   Excludes thinking, commentary, tool-calls, tool-results, subagents, synthetic,
+#   timestamps, session-markers, and exchange-markers. Produces a clean
+#   Human / Claude dialogue.
+#
+# INTERJECTIONS
+#   A human message sent while Claude was working (interjection record) is never
+#   excludable. It splits Claude's content for that exchange so it renders in
+#   order: a "(mid-turn)" speaker block in Diarized/Dialogue, a quoted
+#   "**{label} (mid-turn)**" block in Structural/House.
 #
 # FRONTMATTER
 #   All formats emit a YAML frontmatter block with: format, exported_at, exchanges,
@@ -80,8 +89,8 @@ function ConvertTo-ClaudeMarkdownV2
         Dialogue             — simple colon labels, model attribution in frontmatter.
     .PARAMETER Exclude
         Array of component tokens to suppress. Defaults to the model-feeding
-        profile (thinking, tool-calls, tool-results, subagents, synthetic,
-        timestamps, session-markers, exchange-markers). Pass an empty array
+        profile (thinking, commentary, tool-calls, tool-results, subagents,
+        synthetic, timestamps, session-markers, exchange-markers). Pass an empty array
         to include everything.
     .PARAMETER MaxToolInputLength
         Truncate tool_use input JSON at this many characters. $null = no truncation.
@@ -104,9 +113,9 @@ function ConvertTo-ClaudeMarkdownV2
         [ValidateSet('Diarized', 'Dialogue', 'Structural', 'House')]
         [string]$Format = 'Structural',
 
-        [ValidateSet('thinking', 'tool-calls', 'tool-results', 'subagents',
+        [ValidateSet('thinking', 'commentary', 'tool-calls', 'tool-results', 'subagents',
             'synthetic', 'timestamps', 'session-markers', 'exchange-markers')]
-        [string[]]$Exclude = @('thinking', 'tool-calls', 'tool-results',
+        [string[]]$Exclude = @('thinking', 'commentary', 'tool-calls', 'tool-results',
             'subagents', 'synthetic', 'timestamps', 'session-markers', 'exchange-markers'),
 
         [AllowNull()]
@@ -183,8 +192,17 @@ function ConvertTo-ClaudeMarkdownV2
             if ($recordsEl.ValueKind -ne [System.Text.Json.JsonValueKind]::Array) { continue }
 
             $promptText = $null
-            $claudeInternalBlocks = [System.Text.StringBuilder]::new()
-            $claudeResponseBlocks = [System.Text.StringBuilder]::new()
+            # Claude's content is split into segments at each human interjection
+            # (a message sent mid-turn), so it renders between what Claude said
+            # before and after it. Without interjections there is one segment.
+            $segments = [System.Collections.Generic.List[hashtable]]::new()
+            $segment = @{
+                Interjection = $null
+                Timestamp    = $null
+                Internal     = [System.Text.StringBuilder]::new()
+                Response     = [System.Text.StringBuilder]::new()
+            }
+            $segments.Add($segment)
             # Each entry: [ordered]@{ label=string; content=string }
             $agentTurns = [System.Collections.Generic.List[hashtable]]::new()
 
@@ -205,6 +223,24 @@ function ConvertTo-ClaudeMarkdownV2
                         }
                     }
 
+                    'interjection'
+                    {
+                        $text = $null
+                        $its = $null
+                        try { $text = $rec.GetProperty('text').GetString() } catch {}
+                        try { $its = $rec.GetProperty('_timestamp').GetString() } catch {}
+                        if ($text -and $text.Trim().Length -gt 0)
+                        {
+                            $segment = @{
+                                Interjection = $text.TrimEnd()
+                                Timestamp    = $its
+                                Internal     = [System.Text.StringBuilder]::new()
+                                Response     = [System.Text.StringBuilder]::new()
+                            }
+                            $segments.Add($segment)
+                        }
+                    }
+
                     'thinking'
                     {
                         if (-not $ex.Contains('thinking'))
@@ -213,12 +249,12 @@ function ConvertTo-ClaudeMarkdownV2
                             try { $text = $rec.GetProperty('text').GetString() } catch {}
                             if ($text -and $text.Trim().Length -gt 0)
                             {
-                                if ($claudeInternalBlocks.Length -gt 0) { [void]$claudeInternalBlocks.Append("`n") }
-                                [void]$claudeInternalBlocks.Append("> **[thinking]**`n")
-                                [void]$claudeInternalBlocks.Append(">`n")
+                                if ($segment.Internal.Length -gt 0) { [void]$segment.Internal.Append("`n") }
+                                [void]$segment.Internal.Append("> **[thinking]**`n")
+                                [void]$segment.Internal.Append(">`n")
                                 foreach ($tline in ($text.TrimEnd() -split "`n"))
                                 {
-                                    [void]$claudeInternalBlocks.Append('> ' + $tline.TrimEnd() + "`n")
+                                    [void]$segment.Internal.Append('> ' + $tline.TrimEnd() + "`n")
                                 }
                             }
                         }
@@ -227,11 +263,27 @@ function ConvertTo-ClaudeMarkdownV2
                     'response'
                     {
                         $text = $null
+                        $phase = $null
                         try { $text = $rec.GetProperty('text').GetString() } catch {}
+                        try { $phase = $rec.GetProperty('phase').GetString() } catch {}
                         if ($text -and $text.Trim().Length -gt 0)
                         {
-                            if ($claudeResponseBlocks.Length -gt 0) { [void]$claudeResponseBlocks.Append("`n") }
-                            [void]$claudeResponseBlocks.Append($text.TrimEnd())
+                            if ($phase -eq 'commentary')
+                            {
+                                # Narration. House quotes it among the internal
+                                # blocks (as the shared Codex renderer does); the
+                                # other formats keep it in order with responses.
+                                if ($ex.Contains('commentary')) { continue }
+                                if ($Format -eq 'House')
+                                {
+                                    if ($segment.Internal.Length -gt 0) { [void]$segment.Internal.Append("`n") }
+                                    [void]$segment.Internal.Append(
+                                        (script:Quote-V2MarkdownBlock "**[commentary]**`n`n$($text.TrimEnd())") + "`n")
+                                    continue
+                                }
+                            }
+                            if ($segment.Response.Length -gt 0) { [void]$segment.Response.Append("`n") }
+                            [void]$segment.Response.Append($text.TrimEnd())
                         }
                     }
 
@@ -242,8 +294,8 @@ function ConvertTo-ClaudeMarkdownV2
                             $toolMd = script:Get-V2ToolCallMarkdown $rec $ex $MaxToolInputLength $Format
                             if ($toolMd)
                             {
-                                if ($claudeInternalBlocks.Length -gt 0) { [void]$claudeInternalBlocks.Append("`n") }
-                                [void]$claudeInternalBlocks.Append($toolMd)
+                                if ($segment.Internal.Length -gt 0) { [void]$segment.Internal.Append("`n") }
+                                [void]$segment.Internal.Append($toolMd)
                             }
                         }
                     }
@@ -272,23 +324,25 @@ function ConvertTo-ClaudeMarkdownV2
                 }
             }
 
-            $claudeInternalContent = $claudeInternalBlocks.ToString().Trim()
-            $claudeResponseContent = $claudeResponseBlocks.ToString().Trim()
-            $claudeContent = [System.Text.StringBuilder]::new()
-            if ($claudeInternalContent.Length -gt 0)
+            # Finalise each segment: internal blocks, then responses.
+            [bool]$hasRenderable = ($null -ne $promptText) -or ($agentTurns.Count -gt 0)
+            foreach ($seg in $segments)
             {
-                [void]$claudeContent.Append($claudeInternalContent)
+                $seg.InternalText = $seg.Internal.ToString().Trim()
+                $seg.ResponseText = $seg.Response.ToString().Trim()
+                $segContent = [System.Text.StringBuilder]::new()
+                if ($seg.InternalText.Length -gt 0) { [void]$segContent.Append($seg.InternalText) }
+                if ($seg.ResponseText.Length -gt 0)
+                {
+                    if ($segContent.Length -gt 0) { [void]$segContent.Append("`n`n") }
+                    [void]$segContent.Append($seg.ResponseText)
+                }
+                $seg.ContentText = $segContent.ToString().Trim()
+                if ($seg.Interjection -or $seg.ContentText.Length -gt 0) { $hasRenderable = $true }
             }
-            if ($claudeResponseContent.Length -gt 0)
-            {
-                if ($claudeContent.Length -gt 0) { [void]$claudeContent.Append("`n`n") }
-                [void]$claudeContent.Append($claudeResponseContent)
-            }
-            $claudeContentText = $claudeContent.ToString().Trim()
 
             # Skip exchange if nothing renderable survived exclusions
-            if ($null -eq $promptText -and $claudeContentText.Length -eq 0 -and $agentTurns.Count -eq 0)
-            { continue }
+            if (-not $hasRenderable) { continue }
 
             $exchangeCount++
             if ($sessionUuid)  { [void]$fmSessions.Add($sessionUuid) }
@@ -319,17 +373,26 @@ function ConvertTo-ClaudeMarkdownV2
             {
                 'Diarized'
                 {
+                    $humanLabel = if ($xchUserLabel) { $xchUserLabel } else { 'Human' }
                     if ($promptText)
                     {
-                        $humanLabel = if ($xchUserLabel) { $xchUserLabel } else { 'Human' }
                         $speakerLine = if (-not $ex.Contains('timestamps') -and $exchangeStart)
                         { "**$humanLabel** · $exchangeStart" } else { "**$humanLabel**" }
                         [void]$doc.Append("---`n`n$speakerLine`n`n$promptText`n`n")
                     }
 
-                    if ($claudeContentText.Length -gt 0)
+                    foreach ($seg in $segments)
                     {
-                        [void]$doc.Append("---`n`n**Claude**`n`n$claudeContentText`n`n")
+                        if ($seg.Interjection)
+                        {
+                            $speakerLine = if (-not $ex.Contains('timestamps') -and $seg.Timestamp)
+                            { "**$humanLabel** (mid-turn) · $($seg.Timestamp)" } else { "**$humanLabel** (mid-turn)" }
+                            [void]$doc.Append("---`n`n$speakerLine`n`n$($seg.Interjection)`n`n")
+                        }
+                        if ($seg.ContentText.Length -gt 0)
+                        {
+                            [void]$doc.Append("---`n`n**Claude**`n`n$($seg.ContentText)`n`n")
+                        }
                     }
 
                     foreach ($turn in $agentTurns)
@@ -341,17 +404,26 @@ function ConvertTo-ClaudeMarkdownV2
 
                 'Dialogue'
                 {
+                    $humanLabel = if ($xchUserLabel) { $xchUserLabel } else { 'User' }
                     if ($promptText)
                     {
-                        $humanLabel = if ($xchUserLabel) { $xchUserLabel } else { 'User' }
                         $speakerLine = if (-not $ex.Contains('timestamps') -and $exchangeStart)
                         { "$humanLabel [$exchangeStart]:" } else { "${humanLabel}:" }
                         [void]$doc.Append("---`n`n$speakerLine`n`n$promptText`n`n")
                     }
 
-                    if ($claudeContentText.Length -gt 0)
+                    foreach ($seg in $segments)
                     {
-                        [void]$doc.Append("---`n`nClaude:`n`n$claudeContentText`n`n")
+                        if ($seg.Interjection)
+                        {
+                            $speakerLine = if (-not $ex.Contains('timestamps') -and $seg.Timestamp)
+                            { "$humanLabel (mid-turn) [$($seg.Timestamp)]:" } else { "$humanLabel (mid-turn):" }
+                            [void]$doc.Append("---`n`n$speakerLine`n`n$($seg.Interjection)`n`n")
+                        }
+                        if ($seg.ContentText.Length -gt 0)
+                        {
+                            [void]$doc.Append("---`n`nClaude:`n`n$($seg.ContentText)`n`n")
+                        }
                     }
 
                     foreach ($turn in $agentTurns)
@@ -369,9 +441,18 @@ function ConvertTo-ClaudeMarkdownV2
                         [void]$doc.Append("# $promptText`n`n")
                     }
 
-                    if ($claudeContentText.Length -gt 0)
+                    foreach ($seg in $segments)
                     {
-                        [void]$doc.Append("$claudeContentText`n`n")
+                        if ($seg.Interjection)
+                        {
+                            $humanLabel = if ($xchUserLabel) { $xchUserLabel } else { 'Human' }
+                            [void]$doc.Append((script:Quote-V2MarkdownBlock (
+                                        "**$humanLabel (mid-turn)**`n`n$($seg.Interjection)")) + "`n`n")
+                        }
+                        if ($seg.ContentText.Length -gt 0)
+                        {
+                            [void]$doc.Append("$($seg.ContentText)`n`n")
+                        }
                     }
 
                     foreach ($turn in $agentTurns)
@@ -392,9 +473,26 @@ function ConvertTo-ClaudeMarkdownV2
                         [void]$doc.Append("# $promptText`n`n")
                     }
 
-                    if ($claudeInternalContent.Length -gt 0)
+                    # Earlier segments render in full; the last segment's
+                    # responses follow the agent turns as the final response.
+                    $lastSegment = $segments.Count - 1
+                    for ($si = 0; $si -le $lastSegment; $si++)
                     {
-                        [void]$doc.Append("$claudeInternalContent`n`n")
+                        $seg = $segments[$si]
+                        if ($seg.Interjection)
+                        {
+                            $humanLabel = if ($xchUserLabel) { $xchUserLabel } else { 'Human' }
+                            [void]$doc.Append((script:Quote-V2MarkdownBlock (
+                                        "**$humanLabel (mid-turn)**`n`n$($seg.Interjection)")) + "`n`n")
+                        }
+                        if ($seg.InternalText.Length -gt 0)
+                        {
+                            [void]$doc.Append("$($seg.InternalText)`n`n")
+                        }
+                        if ($si -lt $lastSegment -and $seg.ResponseText.Length -gt 0)
+                        {
+                            [void]$doc.Append("$($seg.ResponseText)`n`n")
+                        }
                     }
 
                     foreach ($turn in $agentTurns)
@@ -407,9 +505,10 @@ function ConvertTo-ClaudeMarkdownV2
                         [void]$doc.Append("$(script:Quote-V2MarkdownBlock $agentBlock)`n`n")
                     }
 
-                    if ($claudeResponseContent.Length -gt 0)
+                    $finalResponse = $segments[$lastSegment].ResponseText
+                    if ($finalResponse.Length -gt 0)
                     {
-                        [void]$doc.Append("**Final response**`n`n$claudeResponseContent`n`n")
+                        [void]$doc.Append("**Final response**`n`n$finalResponse`n`n")
                     }
                 }
             }

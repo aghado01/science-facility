@@ -29,8 +29,11 @@
 .PARAMETER Exclude
     Exclusion list of chat log attributes for the export.
 
-    Valid values: thinking, tool-calls, tool-results, subagents, synthetic,
-    timestamps, session-markers, exchange-markers.
+    Valid values: thinking, commentary, tool-calls, tool-results, subagents,
+    synthetic, timestamps, session-markers, exchange-markers.
+
+    commentary is Claude's mid-turn progress narration (the same token as the
+    Codex and Grok exporters). Messages the user sent mid-turn are always kept.
 
     1. The user may request specific override of default settings — e.g. `-Exclude thinking,synthetic` keeps tool calls and results,
     2. `-Exclude @()` keeps everything.
@@ -62,9 +65,9 @@ param(
 
     [string]$MarkdownDir,
 
-    [ValidateSet('thinking', 'tool-calls', 'tool-results', 'subagents',
+    [ValidateSet('thinking', 'commentary', 'tool-calls', 'tool-results', 'subagents',
         'synthetic', 'timestamps', 'session-markers', 'exchange-markers')]
-    [string[]]$Exclude = @('thinking', 'synthetic', 'timestamps', 'session-markers',
+    [string[]]$Exclude = @('thinking', 'commentary', 'synthetic', 'timestamps', 'session-markers',
         'exchange-markers', 'tool-calls', 'tool-results', 'subagents'),
 
     [string]$OutputPrefix = 'Claude',

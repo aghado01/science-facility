@@ -23,6 +23,15 @@ The Claude merge stage deduplicates copied continuation history by record UUID.
 It retains distinct thinking, text, and tool-use records even when Claude assigns
 them the same response `message.id`.
 
+Claude Code stores a message the user sends while Claude is working only as an
+attachment (`queued_command`, `commandMode: prompt`, `origin.kind: human`). The
+merge stage admits exactly that shape, never peer-session, task-notification or
+origin-less ones. The export renders it inside the open exchange as a
+"(mid-turn)" block, and no token excludes it. Progress narration that Claude
+Code stores as a `thinking` block on a `staysIfReplyIsCut` record becomes a
+`response` with `phase: commentary`. The `commentary` token governs it, as it
+does for Codex and Grok, and the default profile excludes it.
+
 Provider adapters own source discovery, continuation/segment reconstruction,
 and provider-record parsing. They hand downstream code an asserted frozen-source
 object with `SnapshotPath`, `IndexPath`, `LineCount`, `TailDropped`, and

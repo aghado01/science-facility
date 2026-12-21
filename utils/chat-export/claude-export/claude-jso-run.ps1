@@ -286,9 +286,9 @@ function Invoke-ClaudeThreadExport
         [ValidateSet('Diarized', 'Dialogue', 'Structural', 'House')]
         [string]$Format = 'Structural',
 
-        [ValidateSet('thinking', 'tool-calls', 'tool-results', 'subagents',
+        [ValidateSet('thinking', 'commentary', 'tool-calls', 'tool-results', 'subagents',
             'synthetic', 'timestamps', 'session-markers', 'exchange-markers')]
-        [string[]]$Exclude = @('thinking', 'tool-calls', 'tool-results',
+        [string[]]$Exclude = @('thinking', 'commentary', 'tool-calls', 'tool-results',
             'subagents', 'synthetic', 'timestamps', 'session-markers', 'exchange-markers'),
 
         [AllowNull()]
@@ -628,9 +628,9 @@ function Invoke-ClaudeThreadExportBatch
         [ValidateSet('Diarized', 'Dialogue', 'Structural', 'House')]
         [string]$Format = 'Structural',
 
-        [ValidateSet('thinking', 'tool-calls', 'tool-results', 'subagents',
+        [ValidateSet('thinking', 'commentary', 'tool-calls', 'tool-results', 'subagents',
             'synthetic', 'timestamps', 'session-markers', 'exchange-markers')]
-        [string[]]$Exclude = @('thinking', 'tool-calls', 'tool-results',
+        [string[]]$Exclude = @('thinking', 'commentary', 'tool-calls', 'tool-results',
             'subagents', 'synthetic', 'timestamps', 'session-markers', 'exchange-markers'),
 
         [AllowNull()]

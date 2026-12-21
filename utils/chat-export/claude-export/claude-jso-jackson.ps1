@@ -51,9 +51,11 @@
 #     of record ordering. The pendingToolResults side-channel approach is removed.
 #
 #   FILTERING:
-#   - Minimal for first deliverable: drop queue-operation, system, attachment,
-#     last-prompt. Exclude isMeta, isCompactSummary. Keep everything else
-#     including tool-result carriers (consumed in pre-scan pass).
+#   - Allowlist: user and assistant records, plus the one attachment shape that
+#     carries human words — a mid-turn message (see Test-IsHumanQueuedPrompt).
+#     Every other record type (queue-operation, system, last-prompt, the api-*,
+#     call-started, relocated ... bookkeeping types) is dropped. Exclude isMeta,
+#     isCompactSummary. Tool-result carriers are kept (consumed in pre-scan pass).
 #   - Ordering: chronological by timestamp within each session, sessions by depth.
 #
 # DEPENDENCY
@@ -596,11 +598,17 @@ function Export-ClaudeThread
         $file = [JsonlFile]::MountSnapshot($snapInfo.SnapshotPath, $snapInfo.IndexPath)
 
         # Traverse with minimal Claude-aware filtering:
-        # - Include only user + assistant (drop queue-operation, system, attachment, last-prompt)
+        # - Include user + assistant, and attachments only when they are a
+        #   human mid-turn message (all other attachments are harness context)
         # - Exclude isMeta, isCompactSummary
         $traversal = $file.Traverse().
-        IncludePathValues('type', @('user', 'assistant')).
-        ExcludeWhenTrue(@('isMeta', 'isCompactSummary'))
+        IncludePathValues('type', @('user', 'assistant', 'attachment')).
+        ExcludeWhenTrue(@('isMeta', 'isCompactSummary')).
+        Where({
+                param($el)
+                ([JsonlTraversal]::GetElementValue($el, 'type') -ne 'attachment') -or
+                (script:Test-IsHumanQueuedPrompt $el)
+            })
 
         $elements = $traversal.Stream()
         $totalRead += $snapInfo.LineCount
@@ -857,13 +865,24 @@ class ClaudeRecordAnnotator
 # ATOMIC RECORD TYPES
 # -------------------
 #   prompt              human turn text
+#   interjection        human message sent while Claude was working; stays inside
+#                       the open exchange (it does not start a new turn)
 #   thinking            assistant thinking block (one entry per block)
-#   response            assistant text block (one entry per block)
+#   response            assistant text block (one entry per block). Narration
+#                       blocks carry phase = 'commentary' (see below).
 #   tool_call           matched tool_use + tool_result pair
 #   tool_response_orphan  unmatched tool_result (warns)
 #   subagent            lateral turn (_islateral=true)
 #
 # All atomic records carry: _type, _source_uuid, _timestamp
+#
+# NARRATION (Claude Code 2.1.3xx+)
+#   Progress notes Claude shows the user mid-turn may be persisted as a
+#   `thinking` content block rather than `text`. The record is marked
+#   `staysIfReplyIsCut: true`; its text is a summary of what was shown, and it
+#   is empty when `thinkingDisplay` is `omitted`. These become `response`
+#   atomics with phase = 'commentary' — the same IR shape Codex uses — so the
+#   renderer's `commentary` exclusion token governs them, not `thinking`.
 # -----------------------------------------------------------------------
 
 
@@ -894,6 +913,64 @@ function script:Test-IsToolResultCarrier
         if ($bt -ne 'tool_result') { return $false }
     }
     return $true
+}
+
+
+function script:Test-IsHumanQueuedPrompt
+{
+    # Returns $true if the record is a human message sent while Claude was
+    # working. Claude Code persists such a message only as an attachment, never
+    # as a user record:
+    #   { type: attachment, attachment: { type: queued_command, commandMode: prompt,
+    #     origin: { kind: human }, prompt: string | [ { type: text, text } ] } }
+    # Other origins (peer sessions, task notifications) and origin-less prompts
+    # (system reminders) are not the human's words and are rejected.
+    param([System.Text.Json.JsonElement]$el)
+
+    try
+    {
+        if ($el.GetProperty('type').GetString() -ne 'attachment') { return $false }
+        $att = $el.GetProperty('attachment')
+        if ($att.GetProperty('type').GetString() -ne 'queued_command') { return $false }
+        if ($att.GetProperty('commandMode').GetString() -ne 'prompt') { return $false }
+        return ($att.GetProperty('origin').GetProperty('kind').GetString() -eq 'human')
+    }
+    catch { return $false }
+}
+
+
+function script:Get-QueuedPromptText
+{
+    # Text of a human queued prompt (see Test-IsHumanQueuedPrompt). The array
+    # form prefixes the human's text with harness <system-reminder> blocks;
+    # those whole blocks are dropped and the remaining text blocks joined.
+    param([System.Text.Json.JsonElement]$el)
+
+    $promptEl = [System.Text.Json.JsonElement]::new()
+    try { $promptEl = $el.GetProperty('attachment').GetProperty('prompt') } catch { return $null }
+
+    if ($promptEl.ValueKind -eq [System.Text.Json.JsonValueKind]::String)
+    {
+        return $promptEl.GetString()
+    }
+    if ($promptEl.ValueKind -ne [System.Text.Json.JsonValueKind]::Array) { return $null }
+
+    $parts = [System.Collections.Generic.List[string]]::new()
+    foreach ($block in $promptEl.EnumerateArray())
+    {
+        $bt = $null
+        $t = $null
+        try { $bt = $block.GetProperty('type').GetString() } catch { continue }
+        if ($bt -ne 'text') { continue }
+        try { $t = $block.GetProperty('text').GetString() } catch { continue }
+        if (-not $t) { continue }
+        $trimmed = $t.Trim()
+        if ($trimmed.StartsWith('<system-reminder>', [System.StringComparison]::Ordinal) -and
+            $trimmed.EndsWith('</system-reminder>', [System.StringComparison]::Ordinal))
+        { continue }
+        $parts.Add($t)
+    }
+    return ($parts -join "`n`n")
 }
 
 
@@ -1044,6 +1121,25 @@ function script:Decompose-Record
         return $atomics
     }
 
+    # --- Human mid-turn message (attachment) ---
+    if ($recType -eq 'attachment')
+    {
+        if (script:Test-IsHumanQueuedPrompt $el)
+        {
+            $text = script:Get-QueuedPromptText $el
+            if ($text -and $text.Trim().Length -gt 0)
+            {
+                $atomics.Add([ordered]@{
+                        _type        = 'interjection'
+                        _source_uuid = $srcUuid
+                        _timestamp   = $ts
+                        text         = $text
+                    })
+            }
+        }
+        return $atomics
+    }
+
     # --- User prompt record ---
     if ($recType -eq 'user' -and -not (script:Test-IsToolResultCarrier $el))
     {
@@ -1099,6 +1195,11 @@ function script:Decompose-Record
 
         if ($contentEl.ValueKind -ne [System.Text.Json.JsonValueKind]::Array) { return $atomics }
 
+        # Narration: a user-visible progress note persisted as a thinking block
+        # (see NARRATION above). The record-level flag is the discriminator.
+        $isNarration = $false
+        try { $isNarration = $el.GetProperty('staysIfReplyIsCut').GetBoolean() } catch {}
+
         # Collect tool_use blocks — we match results after iterating content
         $toolUseBlocks = [System.Collections.Generic.List[System.Text.Json.JsonElement]]::new()
 
@@ -1115,12 +1216,25 @@ function script:Decompose-Record
                     try { $text = $block.GetProperty('thinking').GetString() } catch {}
                     if ($text -and $text.Trim().Length -gt 0)
                     {
-                        $atomics.Add([ordered]@{
-                                _type        = 'thinking'
-                                _source_uuid = $srcUuid
-                                _timestamp   = $ts
-                                text         = $text
-                            })
+                        if ($isNarration)
+                        {
+                            $atomics.Add([ordered]@{
+                                    _type        = 'response'
+                                    _source_uuid = $srcUuid
+                                    _timestamp   = $ts
+                                    phase        = 'commentary'
+                                    text         = $text
+                                })
+                        }
+                        else
+                        {
+                            $atomics.Add([ordered]@{
+                                    _type        = 'thinking'
+                                    _source_uuid = $srcUuid
+                                    _timestamp   = $ts
+                                    text         = $text
+                                })
+                        }
                     }
                 }
 
@@ -1397,6 +1511,15 @@ function Get-ClaudeExchanges
                 -not $isLateral -and
                 -not (script:Test-IsToolResultCarrier $el)
             )
+
+            # A human mid-turn message stays inside the open exchange. Only when
+            # no exchange is open yet does it open one, so the human's words are
+            # never discarded with the pre-prompt preamble.
+            if (-not $isPromptBoundary -and $null -eq $currentRecords -and
+                $recType -eq 'attachment' -and (script:Test-IsHumanQueuedPrompt $el))
+            {
+                $isPromptBoundary = $true
+            }
 
             if ($isPromptBoundary)
             {
