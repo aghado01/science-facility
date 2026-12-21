@@ -621,9 +621,9 @@ try
         'prompt,response,synthetic,response,synthetic,response,synthetic,synthetic,synthetic' `
         'synthetic records stay inside the open exchange'
     Assert-Equal $inj0[0].text 'real question' 'array system-reminder block leaves the prompt'
-    Assert-Equal (($inj0 | Where-Object { $_._type -eq 'synthetic' } | ForEach-Object { $_.label }) -join ',') `
+    Assert-Equal (($inj0 | Where-Object { $_._type -eq 'synthetic' } | ForEach-Object { $_.reason }) -join ',') `
         'task-notification,system-reminder,side-sessions-event,cross-session-message,local-command-stdout' `
-        'synthetic labels name their source'
+        'synthetic reasons name their source (shared IR field)'
     Assert-Equal @($injExchanges[1].records)[0].text 'second question' `
         'leading artifact-view-context and reminder blocks leave the prompt'
     Assert-Equal @($injExchanges[2].records)[0].text '<command-name>/chat-export</command-name>' `

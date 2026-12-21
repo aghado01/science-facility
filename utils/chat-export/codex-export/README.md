@@ -196,10 +196,14 @@ Codex rollouts are resolved from:
 %CODEX_HOME%\archived_sessions\rollout-*-<thread-id>_<segment-id>.jsonl
 ```
 
-Each path can also end in `.jsonl.zst`. Compressed rollouts use the native
-`ZstandardStream` in PowerShell on .NET 11 or later. The exporter reads
-them in place and measures offsets in decoded JSONL bytes. Plain JSONL
-continues to work on older runtimes. Snapshots and exchanges are always
+Each path can also end in `.jsonl.zst`. The shared `Open-ChatSourceStream`
+reads compressed rollouts in place and measures offsets in decoded JSONL
+bytes. It uses the native `ZstandardStream` in PowerShell on .NET 11 or later,
+such as Codex's bundled runtime. On older runtimes it streams the rollout
+through Python 3.14+'s standard-library `compression.zstd`, resolving the real
+interpreter behind any launcher shim. A decoder failure raises an error rather
+than ending the stream early. The Python path decodes from the start on each
+open, so very large rollouts export more slowly there. Snapshots and exchanges are always
 uncompressed, even for archived chats. They can contain context and tool
 data excluded from Markdown.
 

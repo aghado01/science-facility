@@ -40,7 +40,7 @@
 #   subagents        subagent atomic records
 #   synthetic        harness input persisted as user records (task notifications,
 #                    side-session notices, local command output, reminder-only
-#                    records), rendered as a quoted **[label]** block in place.
+#                    records), rendered as a quoted **[reason]** block in place.
 #                    isMeta records are still dropped at the merge stage.
 #   timestamps       per-exchange timestamp in speaker header
 #   session-markers  <!-- session uuid depth:N --> HTML comments (Diarized/Dialogue only)
@@ -249,14 +249,14 @@ function ConvertTo-ClaudeMarkdownV2
                         if (-not $ex.Contains('synthetic'))
                         {
                             $text = $null
-                            $label = $null
+                            $reason = $null
                             try { $text = $rec.GetProperty('text').GetString() } catch {}
-                            try { $label = $rec.GetProperty('label').GetString() } catch {}
+                            try { $reason = $rec.GetProperty('reason').GetString() } catch {}
                             if ($text -and $text.Trim().Length -gt 0)
                             {
-                                if (-not $label) { $label = 'synthetic' }
+                                if (-not $reason) { $reason = 'synthetic' }
                                 $segment = @{
-                                    Synthetic = script:Quote-V2MarkdownBlock "**[$label]**`n`n$($text.TrimEnd())"
+                                    Synthetic = script:Quote-V2MarkdownBlock "**[$reason]**`n`n$($text.TrimEnd())"
                                     Internal  = [System.Text.StringBuilder]::new()
                                     Response  = [System.Text.StringBuilder]::new()
                                 }

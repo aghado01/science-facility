@@ -886,7 +886,8 @@ class ClaudeRecordAnnotator
 #                       the open exchange (it does not start a new turn)
 #   synthetic           harness input persisted as a user record (task
 #                       notification, side-session notice, command output); stays
-#                       inside the open exchange; carries `label` (its source).
+#                       inside the open exchange; carries `reason` (its source),
+#                       the same field Grok's synthetic records use.
 #                       See Resolve-ClaudeUserPrompt.
 #   thinking            assistant thinking block (one entry per block)
 #   response            assistant text block (one entry per block). Narration
@@ -980,7 +981,8 @@ function script:Resolve-ClaudeUserPrompt
     # leading the string. Those are removed from the prompt text; a prompt with
     # no text at all (an image) stays human.
     #
-    # Returns @{ IsHuman; Text; Label }. Label names the synthetic source.
+    # Returns @{ IsHuman; Text; Reason }. Reason names the synthetic source,
+    # matching the shared envelope IR's synthetic.reason.
     param([System.Text.Json.JsonElement]$el)
 
     $contextTags = @('system-reminder', 'artifact-view-context')
@@ -1059,7 +1061,7 @@ function script:Resolve-ClaudeUserPrompt
     }
     if ($removedReminder) { $human = $human.Trim() }
 
-    $synthetic = { param($label) @{ IsHuman = $false; Text = $raw; Label = $label } }
+    $synthetic = { param($reason) @{ IsHuman = $false; Text = $raw; Reason = $reason } }
 
     if ($originKind -and $originKind -ne 'human') { return (& $synthetic $originKind) }
 
@@ -1075,7 +1077,7 @@ function script:Resolve-ClaudeUserPrompt
 
     if ($removedReminder -and $human.Length -eq 0) { return (& $synthetic 'system-reminder') }
 
-    return @{ IsHuman = $true; Text = $human; Label = $null }
+    return @{ IsHuman = $true; Text = $human; Reason = $null }
 }
 
 
@@ -1299,7 +1301,7 @@ function script:Decompose-Record
                     _type        = 'synthetic'
                     _source_uuid = $srcUuid
                     _timestamp   = $ts
-                    label        = $userPrompt.Label
+                    reason       = $userPrompt.Reason
                     text         = $userPrompt.Text
                 })
         }

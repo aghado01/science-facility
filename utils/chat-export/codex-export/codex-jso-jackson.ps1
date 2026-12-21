@@ -149,26 +149,10 @@ function script:Open-CodexRolloutStream
 {
     param([string]$Path)
 
-    $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
-    $file = [System.IO.File]::Open($Path, 'Open', 'Read', $share)
-    if (-not $Path.EndsWith('.zst', [StringComparison]::OrdinalIgnoreCase)) { return $file }
-
     # history_base offsets refer to the original JSONL, even after archiving.
-    # Stream it directly so the rollout directory stays untouched.
-    try
-    {
-        if (-not ('System.IO.Compression.ZstandardStream' -as [type]))
-        {
-            throw "Compressed Codex rollouts require PowerShell on .NET 11 or newer: $Path"
-        }
-        return [System.IO.Compression.ZstandardStream]::new(
-            $file, [System.IO.Compression.CompressionMode]::Decompress)
-    }
-    catch
-    {
-        $file.Dispose()
-        throw
-    }
+    # The shared opener streams .zst rollouts decoded in place (.NET 11's
+    # decoder, or Python 3.14's compression.zstd on older runtimes).
+    return Open-ChatSourceStream -Path $Path
 }
 
 function script:Get-CodexSessionMeta

@@ -393,15 +393,36 @@ try
         'root prompt|middle prompt|fork prompt' 'fork excludes abandoned and later parent turns'
 
     # Exercise mixed storage and a compressed selected leaf. Byte offsets
-    # must still apply to the original, uncompressed UTF-8 stream.
-    if ('System.IO.Compression.ZstandardStream' -as [type])
+    # must still apply to the original, uncompressed UTF-8 stream. Fixtures are
+    # encoded by .NET 11 when present, else by Python 3.14's compression.zstd,
+    # so both runtimes run the same assertions.
+    $hasDotNetZstd = [bool]('System.IO.Compression.ZstandardStream' -as [type])
+    # The shared resolver returns the real interpreter, not a launcher shim.
+    $pythonExe = try { script:Get-ChatZstdPython -SourcePath 'fixture' } catch { $null }
+    $hasPythonZstd = [bool]$pythonExe
+    $writeZstd = {
+        param([string]$Source, [string]$Destination)
+        if ($hasDotNetZstd)
+        {
+            $file = [IO.File]::Create($Destination)
+            $encoder = [IO.Compression.ZstandardStream]::new($file, [IO.Compression.CompressionLevel]::Fastest)
+            try { $encoder.Write([IO.File]::ReadAllBytes($Source)) }
+            finally { $encoder.Dispose() }
+        }
+        else
+        {
+            & $pythonExe -I -c ('import sys; from compression import zstd; ' +
+                'open(sys.argv[2], "wb").write(zstd.compress(open(sys.argv[1], "rb").read()))') `
+                $Source $Destination
+            if ($LASTEXITCODE -ne 0) { throw "Python could not write the Zstandard fixture $Destination." }
+        }
+    }
+
+    if ($hasDotNetZstd -or $hasPythonZstd)
     {
         foreach ($path in @($rootPath, $leafPath))
         {
-            $file = [IO.File]::Create("$path.zst")
-            $encoder = [IO.Compression.ZstandardStream]::new($file, [IO.Compression.CompressionLevel]::Fastest)
-            try { $encoder.Write([IO.File]::ReadAllBytes($path)) }
-            finally { $encoder.Dispose() }
+            & $writeZstd $path "$path.zst"
             [IO.File]::Move($path, "$path.original")
         }
         $compressed = Invoke-CodexThreadExport -ThreadId $threadId -CodexHome $codexHome `
@@ -411,15 +432,45 @@ try
         Assert-Equal (Get-FileHash -LiteralPath $compressed.SnapshotPath).Hash `
             (Get-FileHash -LiteralPath $result.SnapshotPath).Hash 'identical canonical JSONL after decompression'
         Assert-Equal $compressed.Stats.DiscardedBytes $result.Stats.DiscardedBytes 'uncompressed offsets'
+
+        # Each decoder on its own: full decode is byte-identical, and an early
+        # close (after the session_meta line) neither hangs nor errors.
+        $leafBytes = [IO.File]::ReadAllBytes("$leafPath.original")
+        $decoders = @(if ($hasDotNetZstd) { 'DotNet' }; if ($hasPythonZstd) { 'Python' })
+        foreach ($decoder in $decoders)
+        {
+            $stream = Open-ChatSourceStream -Path "$leafPath.zst" -ZstdDecoder $decoder
+            $decoded = [IO.MemoryStream]::new()
+            try { $stream.CopyTo($decoded) } finally { $stream.Dispose() }
+            Assert-True ([Linq.Enumerable]::SequenceEqual([byte[]]$decoded.ToArray(), $leafBytes)) `
+                "$decoder decoder returns the original bytes"
+            $stream = Open-ChatSourceStream -Path "$leafPath.zst" -ZstdDecoder $decoder
+            $reader = [IO.StreamReader]::new($stream)
+            try { $firstLine = $reader.ReadLine() } finally { $reader.Dispose() }
+            Assert-True ($firstLine.Contains('"session_meta"')) "$decoder decoder supports an early close"
+        }
+        if (-not $hasDotNetZstd)
+        {
+            Assert-ThrowsLike { Open-ChatSourceStream -Path "$leafPath.zst" -ZstdDecoder DotNet } `
+                'PowerShell on .NET 11' 'forcing the .NET decoder explains the runtime requirement'
+        }
+
         [IO.File]::WriteAllBytes("$leafPath.zst", [byte[]](0x28, 0xb5, 0x2f, 0xfd))
         Assert-ThrowsLike { Resolve-CodexThreadPath -ThreadId $threadId -CodexHome $codexHome } `
             'truncated|session_meta|decod' 'corrupt compressed leaf cannot silently fall back to a parent'
+        if ($hasPythonZstd)
+        {
+            Assert-ThrowsLike {
+                $stream = Open-ChatSourceStream -Path "$leafPath.zst" -ZstdDecoder Python
+                try { $stream.CopyTo([IO.Stream]::Null) } finally { $stream.Dispose() }
+            } 'Zstandard decoding failed' 'Python decoder failure is an error, not a truncated stream'
+        }
     }
     else
     {
         [IO.File]::Move($leafPath, "$leafPath.zst")
         Assert-ThrowsLike { Resolve-CodexThreadPath -ThreadId $threadId -CodexHome $codexHome } `
-            'require PowerShell on .NET 11' 'explain missing Zstandard decoder'
+            'PowerShell on .NET 11' 'explain missing Zstandard decoder'
     }
 
     # A single exact-name rollout preserves the legacy behavior while dropping
