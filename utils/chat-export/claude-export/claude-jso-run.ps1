@@ -323,7 +323,9 @@ function Invoke-ClaudeThreadExport
     # --- Resolve working directory ---
     if (-not $WorkingDir)
     {
-        $WorkingDir = New-JobWorkingDir -Prefix 'claude-jso-run'
+        $WorkingDir = New-JobWorkingDir `
+            -Root ([System.IO.Path]::Combine((Get-ClaudeConfigRoot), 'tmp')) `
+            -Prefix 'claude-jso-run'
     }
 
     # --- Stage 1: Merge ---

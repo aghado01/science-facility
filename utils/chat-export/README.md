@@ -59,7 +59,10 @@ discovery includes workflow agents under `subagents/workflows/wf_*/`. Merged
 JSONL keeps source timestamps verbatim, which the chronological sort relies on.
 
 Provider adapters own source discovery, continuation/segment reconstruction,
-and provider-record parsing. Source bytes are read through the shared
+and provider-record parsing. The generic `jso-jackson` engine holds no client
+knowledge. Claude Code's config-root discovery lives in
+`claude-export/claude-config.ps1`, and its harness text rules in
+`claude-export/claude-harness.ps1`. Source bytes are read through the shared
 `Open-ChatSourceStream`: plain files as shareable live streams, `.zst` files
 decoded in place (.NET 11's decoder, or Python 3.14's `compression.zstd` on
 older runtimes). Codex uses it for compressed rollouts. Adapters hand

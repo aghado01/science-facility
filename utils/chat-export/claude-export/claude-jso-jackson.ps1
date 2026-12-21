@@ -60,13 +60,15 @@
 #
 # DEPENDENCY
 # ----------
-#   jso-jackson.ps1 (dot-sourced below).
+#   jso-jackson.ps1 (dot-sourced below), plus claude-config.ps1 (where Claude
+#   Code keeps its data) and claude-harness.ps1 (its user-role harness text).
 # -----------------------------------------------------------------------
 
 $ErrorActionPreference = 'Stop'
 
 # --- Dot-source base engine ---
 . "$PSScriptRoot\..\..\jso-jackson\jso-jackson.ps1"
+. "$PSScriptRoot\claude-config.ps1"
 . "$PSScriptRoot\claude-harness.ps1"
 
 #region --- ClaudeSessionManifest ---
