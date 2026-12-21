@@ -32,6 +32,11 @@
 #                     (Diarized, Dialogue)
 #   exchange-markers  xid comments per exchange    xid comments per exchange     xid comments per exchange
 #
+# Codex conversations imported from Claude Code map onto the same options:
+# their flattened tool blocks are tool-calls/tool-results, text before the
+# turn's final reply is commentary, and Claude's harness records are synthetic,
+# by the rules in claude-export/claude-harness.ps1.
+#
 # Not an option: a human's own words are always kept, including messages sent
 # while the assistant was working (Claude renders them as mid-turn blocks
 # inside the exchange; Codex opens a new exchange for each).

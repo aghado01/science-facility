@@ -381,6 +381,8 @@ function New-ClaudeInjectedFixtureRecords
             "<system-reminder>`nLinked`n</system-reminder>`n`n<side-sessions-event>None working</side-sessions-event>" $null),
         (& $user 'a1000000-0000-0000-0000-000000000009' '2026-12-21T00:00:05.700Z' `
             '<cross-session-message from="local_x">peer says hi</cross-session-message>' $null),
+        (& $user 'a1000000-0000-0000-0000-000000000010' '2026-12-21T00:00:05.800Z' @(
+                [ordered]@{ type = 'text'; text = '[Request interrupted by user]' }) $null),
         (& $user 'a1000000-0000-0000-0000-000000000004' '2026-12-21T00:00:06.000Z' `
             '<local-command-stdout>Set model</local-command-stdout>' $null),
         (& $user 'a1000000-0000-0000-0000-000000000005' '2026-12-21T00:00:07.000Z' `
@@ -618,11 +620,11 @@ try
     Assert-Equal $injExchanges.Count 4 'only human prompts open exchanges'
     $inj0 = @($injExchanges[0].records)
     Assert-Equal (($inj0 | ForEach-Object { $_._type }) -join ',') `
-        'prompt,response,synthetic,response,synthetic,response,synthetic,synthetic,synthetic' `
+        'prompt,response,synthetic,response,synthetic,response,synthetic,synthetic,synthetic,synthetic' `
         'synthetic records stay inside the open exchange'
     Assert-Equal $inj0[0].text 'real question' 'array system-reminder block leaves the prompt'
     Assert-Equal (($inj0 | Where-Object { $_._type -eq 'synthetic' } | ForEach-Object { $_.reason }) -join ',') `
-        'task-notification,system-reminder,side-sessions-event,cross-session-message,local-command-stdout' `
+        'task-notification,system-reminder,side-sessions-event,cross-session-message,interrupted,local-command-stdout' `
         'synthetic reasons name their source (shared IR field)'
     Assert-Equal @($injExchanges[1].records)[0].text 'second question' `
         'leading artifact-view-context and reminder blocks leave the prompt'
@@ -636,7 +638,7 @@ try
     Assert-InOrder $injDefault @('# real question', 'answer one', 'noting the task', 'side session ok',
         '# second question', 'answer two', 'saw the image') 'default export keeps human turns only'
     foreach ($leak in @('bg done', 'finished a turn', 'Set model', 'Linked sessions now', 'system-reminder',
-            'None working', 'peer says hi', 'artifact-view-context'))
+            'None working', 'peer says hi', 'artifact-view-context', 'Request interrupted'))
     {
         Assert-True (-not $injDefault.Contains($leak)) "default export omits synthetic '$leak'"
     }

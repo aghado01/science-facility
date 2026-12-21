@@ -9,6 +9,8 @@
 $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\..\shared\jsonl.ps1"
+# Claude Code's harness text rules, for conversations imported into Codex.
+. "$PSScriptRoot\..\claude-export\claude-harness.ps1"
 
 function Get-CodexHome
 {
@@ -1182,6 +1184,12 @@ function Get-CodexExchanges
         # Injected context that arrived before this turn's prompt; it joins
         # the exchange that prompt opens.
         PendingSynthetic = [System.Collections.Generic.List[object]]::new()
+        # A turn imported from another agent (turn_id external-import-turn-N):
+        # its tool calls awaiting results, its call count, and its latest text.
+        ImportedTurn  = $false
+        ImportedCalls = [System.Collections.Generic.List[object]]::new()
+        ImportedCallCount = 0
+        ImportedText  = $null
     }
 
     $closeExchange = {
@@ -1234,6 +1242,113 @@ function Get-CodexExchanges
         & $addAtomic $response
     }
 
+    # Open an exchange, led by its opener (a prompt, or for an imported turn
+    # with no human prompt, a synthetic record), and attach context held for
+    # this turn's prompt.
+    $openExchange = {
+        param([object]$Opener)
+        & $closeExchange
+        $xidx = $exchanges.Count
+        $records = [System.Collections.Generic.List[object]]::new()
+        if ($Opener) { [void]$records.Add($Opener) }
+        foreach ($held in $state.PendingSynthetic) { [void]$records.Add($held) }
+        $state.PendingSynthetic.Clear()
+        $state.Current = [ordered]@{
+            _xid            = "$ThreadId-$($xidx.ToString('D4'))"
+            _xidx           = $xidx
+            _thread_id      = $ThreadId
+            _turn_id        = $state.CurrentTurnId
+            _source_thread  = [System.IO.Path]::GetFileName($SnapshotPath)
+            _session_uuid   = $ThreadId
+            _session_depth  = $sessionDepth
+            _exchange_start = $timestamp
+            _exchange_end   = $timestamp
+            _turn_count     = $records.Count
+            _model          = $state.CurrentModel
+            _effort         = $state.CurrentEffort
+            _user_label     = $UserLabel
+            _status         = 'in_progress'
+            _last_timestamp = $timestamp
+            records         = $records
+        }
+        if ($state.ImportedTurn) { $state.Current._imported = $true }
+        $state.AcceptUser = $false
+    }
+
+    # Close out an imported turn: its last text is the final reply; earlier
+    # text was progress notes shown while it worked.
+    $finishImportedTurn = {
+        if ($state.ImportedText) { $state.ImportedText.phase = 'final_answer' }
+        $state.ImportedTurn = $false
+        $state.ImportedCalls.Clear()
+        $state.ImportedText = $null
+    }
+
+    # An imported assistant message: Codex Desktop flattens the source agent's
+    # tool use into text blocks, "[external_agent_tool_call: Name] ... [/...]"
+    # and "[external_agent_tool_result] ... [/...]". Those become tool_call
+    # records (results answer the oldest open call); other text becomes a
+    # response, commentary until $finishImportedTurn names the final reply.
+    $addImportedAssistant = {
+        param([object]$Message)
+        $text = script:Get-CodexMessageText $Message
+        if ([string]::IsNullOrWhiteSpace($text)) { return }
+        if (-not $state.Current) { & $openExchange $null }
+        $sourceId = if ($Message.id) { [string]$Message.id } else { $ThreadId }
+        $tool = [regex]::Match($text,
+            '^\[external_agent_tool_(?<kind>call|result)(?::[ \t]*(?<name>[^\]\r\n]*))?\][ \t]*\r?\n?(?<body>.*?)(?:\r?\n?\[/external_agent_tool_\k<kind>\])?\s*$',
+            [Text.RegularExpressions.RegexOptions]::Singleline)
+        if ($tool.Success)
+        {
+            $body = $tool.Groups['body'].Value
+            if ($tool.Groups['kind'].Value -eq 'result' -and $state.ImportedCalls.Count -gt 0)
+            {
+                $call = $state.ImportedCalls[0]
+                $state.ImportedCalls.RemoveAt(0)
+                $call.response = [ordered]@{
+                    tool_use_id = $call.tool_use_id
+                    _timestamp  = $timestamp
+                    content     = $body
+                }
+                if ($timestamp) { $state.Current._last_timestamp = $timestamp }
+                return
+            }
+            $state.ImportedCallCount++
+            $call = [ordered]@{
+                _type        = 'tool_call'
+                _source_uuid = $sourceId
+                _timestamp   = $timestamp
+                _turn_id     = $state.CurrentTurnId
+                tool_use_id  = "$($state.CurrentTurnId)-call-$($state.ImportedCallCount)"
+                tool_name    = $tool.Groups['name'].Value.Trim()
+                tool_kind    = 'external_agent_tool_call'
+                status       = ''
+                input        = $body
+                response     = $null
+            }
+            if ($tool.Groups['kind'].Value -eq 'result')
+            {
+                # A result with no open call keeps its content.
+                $call.tool_name = '(unpaired result)'
+                $call.input = $null
+                $call.response = [ordered]@{ tool_use_id = $call.tool_use_id; _timestamp = $timestamp; content = $body }
+            }
+            else { [void]$state.ImportedCalls.Add($call) }
+            & $addAtomic $call
+            return
+        }
+        $response = [ordered]@{
+            _type        = 'response'
+            _source_uuid = $sourceId
+            _timestamp   = $timestamp
+            _turn_id     = $state.CurrentTurnId
+            phase        = 'commentary'
+            text         = $text
+        }
+        & $addAtomic $response
+        $state.ImportedText = $response
+    }
+
     foreach ($line in [System.IO.File]::ReadLines($SnapshotPath))
     {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
@@ -1247,7 +1362,12 @@ function Get-CodexExchanges
             {
                 'task_started'
                 {
+                    & $finishImportedTurn
                     & $closeExchange
+                    # Codex Desktop names turns it imported from another agent
+                    # (a Claude Code conversation) external-import-turn-N.
+                    $state.ImportedTurn = ([string]$payload.turn_id).StartsWith(
+                        'external-import-turn', [StringComparison]::Ordinal)
                     $state.CurrentTurnId = [string]$payload.turn_id
                     $state.CurrentModel = $null
                     $state.CurrentEffort = $null
@@ -1258,11 +1378,13 @@ function Get-CodexExchanges
                 }
                 'task_complete'
                 {
+                    & $finishImportedTurn
                     if ($state.Current) { $state.Current._last_timestamp = $timestamp }
                     & $closeExchange 'completed'
                 }
                 'turn_aborted'
                 {
+                    & $finishImportedTurn
                     if ($state.Current) { $state.Current._last_timestamp = $timestamp }
                     & $closeExchange 'interrupted'
                 }
@@ -1331,7 +1453,46 @@ function Get-CodexExchanges
             {
                 $role = [string]$payload.role
 
-                if ($role -eq 'user')
+                if ($role -eq 'user' -and $state.ImportedTurn)
+                {
+                    # An imported Claude Code turn keeps only text, so its
+                    # harness records are told apart by Claude's text rules
+                    # (claude-harness.ps1): context blocks leave the prompt;
+                    # harness text is synthetic and leads a prompt-less
+                    # exchange, so its replies follow the previous prompt.
+                    $importedText = script:Get-CodexMessageText $payload
+                    $leading = script:Remove-ClaudeLeadingContext $importedText
+                    $reason = script:Get-ClaudeHarnessReason $leading.Text
+                    if (-not $reason -and $leading.Removed -and $leading.Text.Length -eq 0)
+                    {
+                        $reason = 'system-reminder'
+                    }
+                    $sourceId = if ($payload.id) { [string]$payload.id } else { $ThreadId }
+                    if ($reason)
+                    {
+                        $synthetic = [ordered]@{
+                            _type        = 'synthetic'
+                            _source_uuid = $sourceId
+                            _timestamp   = $timestamp
+                            _turn_id     = $state.CurrentTurnId
+                            reason       = $reason
+                            text         = $importedText
+                        }
+                        if ($state.Current) { & $addAtomic $synthetic }
+                        else { & $openExchange $synthetic }
+                    }
+                    elseif (-not [string]::IsNullOrWhiteSpace($leading.Text))
+                    {
+                        & $openExchange ([ordered]@{
+                            _type        = 'prompt'
+                            _source_uuid = $sourceId
+                            _timestamp   = $timestamp
+                            _turn_id     = $state.CurrentTurnId
+                            text         = $leading.Text
+                        })
+                    }
+                }
+                elseif ($role -eq 'user')
                 {
                     # Client-injected context (workspace rules, environment,
                     # plugin or app context, turn notices) is kept as
@@ -1368,38 +1529,15 @@ function Get-CodexExchanges
                     }
                     foreach ($synthetic in $injected) { [void]$state.PendingSynthetic.Add($synthetic) }
 
-                    & $closeExchange
-                    $xidx = $exchanges.Count
-                    $records = [System.Collections.Generic.List[object]]::new()
-                    [void]$records.Add([ordered]@{
+                    & $openExchange ([ordered]@{
                         _type        = 'prompt'
                         _source_uuid = if ($payload.id) { [string]$payload.id } else { $ThreadId }
                         _timestamp   = $timestamp
                         _turn_id     = $state.CurrentTurnId
                         text         = $text
                     })
-                    foreach ($held in $state.PendingSynthetic) { [void]$records.Add($held) }
-                    $state.PendingSynthetic.Clear()
-                    $state.Current = [ordered]@{
-                        _xid            = "$ThreadId-$($xidx.ToString('D4'))"
-                        _xidx           = $xidx
-                        _thread_id      = $ThreadId
-                        _turn_id        = $state.CurrentTurnId
-                        _source_thread  = [System.IO.Path]::GetFileName($SnapshotPath)
-                        _session_uuid   = $ThreadId
-                        _session_depth  = $sessionDepth
-                        _exchange_start = $timestamp
-                        _exchange_end   = $timestamp
-                        _turn_count     = 1
-                        _model          = $state.CurrentModel
-                        _effort         = $state.CurrentEffort
-                        _user_label     = $UserLabel
-                        _status         = 'in_progress'
-                        _last_timestamp = $timestamp
-                        records         = $records
-                    }
-                    $state.AcceptUser = $false
                 }
+                elseif ($role -eq 'assistant' -and $state.ImportedTurn) { & $addImportedAssistant $payload }
                 elseif ($role -eq 'assistant') { & $addResponse $payload }
             }
             'agent_message' { & $addResponse $payload }
@@ -1432,6 +1570,7 @@ function Get-CodexExchanges
         }
     }
 
+    & $finishImportedTurn
     & $closeExchange
     return $exchanges.ToArray()
 }

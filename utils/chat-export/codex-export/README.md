@@ -192,11 +192,23 @@ Each mid-turn user message opens another exchange. Exchanges in the same
 turn share its completion, interruption or rollback. Tasks initiated solely
 by another thread have no human prompt and do not open an exchange.
 
-Known gap: Codex Desktop can import a conversation from another agent, such
-as Claude Code. It writes that history as user and assistant messages before
-the first `turn_context`, without origin metadata. The positional bootstrap
-check skips those messages, so the imported history is missing from the
-export.
+Codex Desktop can import a conversation from another agent, such as Claude
+Code. Each imported turn has a `turn_id` of `external-import-turn-N` and no
+`turn_context`, and keeps only text:
+- Tool use is flattened into assistant text blocks:
+  `[external_agent_tool_call: Name] … [/external_agent_tool_call]` and
+  `[external_agent_tool_result] … [/external_agent_tool_result]`. These become
+  `tool_call` records; each result answers the oldest open call.
+- The turn's last plain assistant text is its final reply. Earlier text
+  becomes `commentary`.
+- Claude Code's harness records, such as interrupt markers, task
+  notifications and command output, are told apart from the user's own text
+  by Claude's text rules in `claude-export/claude-harness.ps1`, the same rules
+  the Claude exporter uses. They become `synthetic` records that lead a
+  prompt-less exchange, so the reply that follows them reads as a
+  continuation of the previous prompt.
+
+Imported exchanges are marked `_imported`.
 
 ## Storage and active tasks
 

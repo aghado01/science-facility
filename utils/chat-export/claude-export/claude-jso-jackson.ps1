@@ -67,6 +67,7 @@ $ErrorActionPreference = 'Stop'
 
 # --- Dot-source base engine ---
 . "$PSScriptRoot\..\..\jso-jackson\jso-jackson.ps1"
+. "$PSScriptRoot\claude-harness.ps1"
 
 #region --- ClaudeSessionManifest ---
 
@@ -970,8 +971,10 @@ function script:Resolve-ClaudeUserPrompt
     #              peer, ...); an origin-less record whose text, once leading
     #              context blocks are removed, opens with a harness tag
     #              (<task-notification>, <local-command-stdout|stderr>,
-    #              <side-sessions-event>, <cross-session-message>); or a record
-    #              that held only context blocks (side-session notices, status).
+    #              <side-sessions-event>, <cross-session-message>) or is an
+    #              interrupt marker line ("[Request interrupted by user]",
+    #              reason 'interrupted'); or a record that held only context
+    #              blocks (side-session notices, status).
     #   human      everything else: origin.kind 'human', and prompts from builds
     #              that predate origin, slash commands (<command-name>) and
     #              <pasted_content> included.
@@ -985,24 +988,8 @@ function script:Resolve-ClaudeUserPrompt
     # matching the shared envelope IR's synthetic.reason.
     param([System.Text.Json.JsonElement]$el)
 
-    $contextTags = @('system-reminder', 'artifact-view-context')
-    $harnessTags = @('task-notification', 'local-command-stdout', 'local-command-stderr',
-        'side-sessions-event', 'cross-session-message')
-    $ordinal = [System.StringComparison]::Ordinal
-
-    # A whole context block: <tag ...> ... </tag>, nothing outside it.
-    $isContextBlock = {
-        param([string]$text)
-        $tt = $text.Trim()
-        foreach ($tag in $contextTags)
-        {
-            if (($tt.StartsWith("<$tag>", $ordinal) -or $tt.StartsWith("<$tag ", $ordinal)) -and
-                $tt.EndsWith("</$tag>", $ordinal))
-            { return $true }
-        }
-        return $false
-    }
-
+    # The text-level rules (context blocks, harness tags, marker lines) live in
+    # claude-harness.ps1, shared with the Codex exporter's imported turns.
     $originKind = $null
     try { $originKind = $el.GetProperty('origin').GetProperty('kind').GetString() } catch {}
 
@@ -1030,7 +1017,7 @@ function script:Resolve-ClaudeUserPrompt
             try { $t = $block.GetProperty('text').GetString() } catch {}
             if (-not $t) { continue }
             [void]$rawSb.Append($t)
-            if (& $isContextBlock $t)
+            if (script:Test-ClaudeContextBlock $t)
             {
                 $removedReminder = $true
                 continue
@@ -1042,22 +1029,11 @@ function script:Resolve-ClaudeUserPrompt
     }
 
     # Leading context blocks inside a string (or the surviving text).
-    [bool]$stripping = $true
-    while ($stripping)
+    $leading = script:Remove-ClaudeLeadingContext $human
+    if ($leading.Removed)
     {
-        $stripping = $false
-        $lead = $human.TrimStart()
-        foreach ($tag in $contextTags)
-        {
-            if (-not ($lead.StartsWith("<$tag>", $ordinal) -or $lead.StartsWith("<$tag ", $ordinal))) { continue }
-            $close = "</$tag>"
-            $end = $lead.IndexOf($close, $ordinal)
-            if ($end -lt 0) { break }
-            $human = $lead.Substring($end + $close.Length)
-            $removedReminder = $true
-            $stripping = $true
-            break
-        }
+        $human = $leading.Text
+        $removedReminder = $true
     }
     if ($removedReminder) { $human = $human.Trim() }
 
@@ -1067,12 +1043,8 @@ function script:Resolve-ClaudeUserPrompt
 
     if (-not $originKind)
     {
-        $lead = $human.TrimStart()
-        foreach ($tag in $harnessTags)
-        {
-            if ($lead.StartsWith("<$tag>", $ordinal) -or $lead.StartsWith("<$tag ", $ordinal))
-            { return (& $synthetic $tag) }
-        }
+        $harnessReason = script:Get-ClaudeHarnessReason $human
+        if ($harnessReason) { return (& $synthetic $harnessReason) }
     }
 
     if ($removedReminder -and $human.Length -eq 0) { return (& $synthetic 'system-reminder') }

@@ -775,6 +775,75 @@ try
         $env:CODEX_HOME, $env:CODEX_THREAD_ID, $env:JSO_EXPORT_DIR = $savedHome, $savedId, $savedDir
     }
 
+    # A Claude Code conversation imported into Codex Desktop: no turn_context,
+    # turns named external-import-turn-N, tool use flattened into text blocks,
+    # and Claude's harness records kept only as text.
+    $importId = 'cccccccc-2222-4222-8222-cccccccccccc'
+    $importHome = Join-Path $temporaryRoot 'import-home'
+    $importPath = Get-CodexFixtureRolloutPath -CodexHome $importHome -ThreadId $importId `
+        -Stamp '2026-07-06T02-00-38'
+    $its = '2026-07-06T02:00:38Z'
+    $importTurn = {
+        param([int]$N, [string]$UserText, [string[]]$AssistantTexts)
+        $turnId = "external-import-turn-$N"
+        @{ timestamp = $its; type = 'event_msg'; payload = @{ type = 'task_started'; turn_id = $turnId } }
+        @{ timestamp = $its; type = 'response_item'; payload = @{
+                type = 'message'; role = 'user'; content = @(@{ type = 'input_text'; text = $UserText }) } }
+        foreach ($assistantText in $AssistantTexts)
+        {
+            @{ timestamp = $its; type = 'response_item'; payload = @{
+                    type = 'message'; role = 'assistant'; content = @(@{ type = 'output_text'; text = $assistantText }) } }
+        }
+        @{ timestamp = $its; type = 'event_msg'; payload = @{ type = 'task_complete'; turn_id = $turnId } }
+    }
+    $importRecords = @(
+        (New-CodexFixtureSegmentRecords -ThreadId $importId -TurnId 'unused' -Prompt 'unused' -Timestamp $its)[0]
+        & $importTurn 1 'implement the brief' @(
+            "[external_agent_tool_call: Read]`nfile: D:\fixture\brief.md`n[/external_agent_tool_call]"
+            "[external_agent_tool_call: Grep]`ninput: {`"pattern`":`"x`"}`n[/external_agent_tool_call]"
+            "[external_agent_tool_result]`nbrief body`n[/external_agent_tool_result]"
+            "[external_agent_tool_result]`ngrep hits`n[/external_agent_tool_result]"
+            'Reading the brief first.'
+            'Done: implemented.')
+        & $importTurn 2 '[Request interrupted by user]' @()
+        & $importTurn 3 "<task-notification>`n<task-id>t1</task-id>`nfinished`n</task-notification>" @(
+            'Background task finished; results look good.')
+        & $importTurn 4 "<system-reminder>ctx</system-reminder>`n`nsecond request" @('Second answer.')
+        & $importTurn 5 '<command-name>/model</command-name>' @('Model set.')
+    )
+    [void](Write-CodexFixtureJsonl -Path $importPath -Records $importRecords)
+    $importRun = Invoke-CodexThreadExport -ThreadId $importId -CodexHome $importHome `
+        -WorkingDir (Join-Path $temporaryRoot 'import-work') -RunThrough Exchanges
+    $importRows = @(Get-CodexExchanges -ThreadId $importId -SnapshotPath $importRun.SnapshotPath)
+    Assert-Equal $importRows.Count 5 'each imported turn is one exchange'
+    Assert-Equal (($importRows[0].records | ForEach-Object { if ($_.phase) { "$($_._type):$($_.phase)" } else { $_._type } }) -join ',') `
+        'prompt,tool_call,tool_call,response:commentary,response:final_answer' `
+        'imported tool use becomes tool calls; only the last text is the final reply'
+    Assert-Equal (($importRows[0].records | Where-Object _type -eq 'tool_call' | ForEach-Object { "$($_.tool_name)>$($_.response.content)" }) -join '|') `
+        'Read>brief body|Grep>grep hits' 'imported results answer their calls in order'
+    Assert-Equal $importRows[0].records[1].input "file: D:\fixture\brief.md" 'imported call input is the call body'
+    Assert-True ([bool]$importRows[0]._imported) 'imported exchanges are marked'
+    Assert-Equal (($importRows[1..2] | ForEach-Object { "$($_.records[0]._type):$($_.records[0].reason)" }) -join '|') `
+        'synthetic:interrupted|synthetic:task-notification' 'Claude harness records are synthetic, not prompts'
+    Assert-Equal $importRows[3].records[0].text 'second request' 'leading system-reminder leaves an imported prompt'
+    Assert-Equal $importRows[4].records[0].text '<command-name>/model</command-name>' 'imported slash command stays a prompt'
+
+    $importExchanges = (Export-CodexExchanges -Exchanges $importRows -WorkingDir (Join-Path $temporaryRoot 'import-work') `
+        -ThreadId $importId).ExchangesPath
+    $importDefault = ConvertTo-CodexMarkdown -ExchangesJsonlPath $importExchanges
+    Assert-Equal ([regex]::Matches($importDefault, '(?m)^# ').Count) 3 'only human prompts become headings'
+    Assert-True (-not ($importDefault -match 'external_agent|brief body|Reading the brief|Request interrupted|task-notification')) `
+        'default export leaves out imported tool use, progress notes and harness records'
+    $doneAt = $importDefault.IndexOf('Done: implemented.')
+    $backgroundAt = $importDefault.IndexOf('Background task finished')
+    $secondAt = $importDefault.IndexOf('# second request')
+    Assert-True ($doneAt -ge 0 -and $doneAt -lt $backgroundAt -and $backgroundAt -lt $secondAt) `
+        'a reply to a harness record follows the previous prompt'
+    $importFull = ConvertTo-CodexMarkdown -ExchangesJsonlPath $importExchanges -Exclude @()
+    Assert-True ($importFull.Contains('**[tool: Read]**') -and $importFull.Contains('brief body') -and
+        $importFull.Contains('**[interrupted]**') -and $importFull.Contains('Reading the brief first.')) `
+        'an empty -Exclude renders imported tools, notes and harness records'
+
     Write-Host "PASS: $script:AssertionCount Codex export assertions" -ForegroundColor Green
 }
 finally
