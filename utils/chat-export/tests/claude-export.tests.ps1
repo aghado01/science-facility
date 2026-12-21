@@ -395,6 +395,37 @@ function New-ClaudeInjectedFixtureRecords
     )
 }
 
+function Test-OutsideFence
+{
+    # CommonMark fence walk: is the first line containing $Needle outside every
+    # fenced block? Quote markers are stripped first (House quotes tool blocks).
+    param(
+        [string]$Markdown,
+        [string]$Needle
+    )
+
+    $open = $null
+    foreach ($raw in ($Markdown -split "`n"))
+    {
+        $line = $raw -replace '^(?:[ ]{0,3}>[ ]?)+', ''
+        $fence = [regex]::Match($line, '^[ ]{0,3}(?<run>`{3,}|~{3,})(?<rest>.*)$')
+        if ($null -eq $open)
+        {
+            if ($line.Contains($Needle)) { return $true }
+            if ($fence.Success) { $open = $fence.Groups['run'].Value }
+        }
+        elseif ($fence.Success -and
+            $fence.Groups['run'].Value[0] -eq $open[0] -and
+            $fence.Groups['run'].Value.Length -ge $open.Length -and
+            $fence.Groups['rest'].Value -match '^[\t ]*$')
+        {
+            $open = $null
+        }
+        elseif ($line.Contains($Needle)) { return $false }
+    }
+    throw "Test-OutsideFence — '$Needle' not found."
+}
+
 function Assert-InOrder
 {
     param(
@@ -653,6 +684,52 @@ try
     Assert-InOrder (ConvertTo-ClaudeMarkdownV2 -ExchangesJsonlPath $subPath -Exclude @()) `
         @('# run the agents', 'agents finished', 'workflow-subagent', 'workflow agent report') `
         'workflow subagent turns render with their agent type'
+
+    # A tool result that quotes Markdown (fenced block, indented closer) must not
+    # close the renderer's own fence and swallow what follows.
+    $fenceSource = Join-Path $tempRoot 'fence-source'
+    $fenceWork = Join-Path $tempRoot 'fence-work'
+    [void][System.IO.Directory]::CreateDirectory($fenceSource)
+    $fenceSession = 'abababab-abab-abab-abab-abababababab'
+    Write-FixtureJsonl -Path (Join-Path $fenceSource "$fenceSession.jsonl") -Records @(
+        (New-FixtureRecord $fenceSession 'user' 'c1000000-0000-0000-0000-000000000001' '2026-12-21T02:00:00.000Z' ([ordered]@{
+                    message = [ordered]@{ role = 'user'; content = 'read the doc' }
+                })),
+        (New-FixtureRecord $fenceSession 'assistant' 'c2000000-0000-0000-0000-000000000001' '2026-12-21T02:00:01.000Z' ([ordered]@{
+                    message = New-AssistantMessage -MessageId 'msg_fence_1' -Content ([ordered]@{
+                            type = 'tool_use'; id = 'toolu_fence'; name = 'Read'
+                            input = [ordered]@{ file_path = 'D:\fixture\doc.md' }
+                        })
+                })),
+        (New-FixtureRecord $fenceSession 'user' 'c1000000-0000-0000-0000-000000000002' '2026-12-21T02:00:02.000Z' ([ordered]@{
+                    message = [ordered]@{
+                        role    = 'user'
+                        content = @([ordered]@{
+                                type = 'tool_result'; tool_use_id = 'toolu_fence'; is_error = $false
+                                content = "Example:`n  ``````json`n  {`"a`": 1}`n  ``````  `nend of doc"
+                            })
+                    }
+                })),
+        (New-FixtureRecord $fenceSession 'assistant' 'c2000000-0000-0000-0000-000000000002' '2026-12-21T02:00:03.000Z' ([ordered]@{
+                    message = New-AssistantMessage -MessageId 'msg_fence_2' -StopReason 'end_turn' -Content ([ordered]@{
+                            type = 'text'; text = 'after the tool'
+                        })
+                })))
+    $fence = Export-ClaudeThread -SourceDir $fenceSource -WorkingDir $fenceWork `
+        -SessionIds @($fenceSession) -OutputPrefix 'fixture'
+    $fencePath = (Export-ClaudeExchanges `
+            -Exchanges (Get-ClaudeExchanges -MergedJsonlPath $fence.MergedPath -ThreadId $fenceSession) `
+            -WorkingDir $fenceWork -ThreadId $fenceSession -OutputPrefix 'fixture').ExchangesPath
+    foreach ($fenceFormat in @('Structural', 'House'))
+    {
+        $fenceMd = ConvertTo-ClaudeMarkdownV2 -ExchangesJsonlPath $fencePath -Format $fenceFormat -Exclude @()
+        Assert-True (Test-OutsideFence $fenceMd 'after the tool') `
+            "$fenceFormat reply after a Markdown-quoting tool result is outside every fence"
+        Assert-True (-not (Test-OutsideFence $fenceMd 'end of doc')) `
+            "$fenceFormat tool result body stays inside its fence"
+    }
+    $plainMd = ConvertTo-ClaudeMarkdownV2 -ExchangesJsonlPath $midPath -Exclude @()
+    Assert-True ($plainMd.Contains("**[tool: Read]**`n``````json`n")) 'payloads without backtick lines keep the plain fence'
 
     Write-Host "PASS: $script:AssertionCount Claude export assertions" -ForegroundColor Green
 }

@@ -619,11 +619,14 @@ function script:Get-V2ToolCallMarkdown
         }
     }
 
+    # Fences outgrow any backtick line in their payload; a result quoting
+    # Markdown would otherwise close the block early (Get-ChatExportCodeFence).
     $sb = [System.Text.StringBuilder]::new()
+    $inputFence = script:Get-ChatExportCodeFence $inputJson
     [void]$sb.Append("**[tool: $toolName]**`n")
-    [void]$sb.Append('```json' + "`n")
+    [void]$sb.Append($inputFence + 'json' + "`n")
     [void]$sb.Append("$inputJson`n")
-    [void]$sb.Append('```')
+    [void]$sb.Append($inputFence)
 
     if (-not $ex.Contains('tool-results'))
     {
@@ -662,10 +665,12 @@ function script:Get-V2ToolCallMarkdown
                 $resultText = $parts -join "`n"
             }
 
+            $resultBody = $resultText.TrimEnd()
+            $resultFence = script:Get-ChatExportCodeFence $resultBody
             [void]$sb.Append("`n`n**[result: $shortId]**`n")
-            [void]$sb.Append('```' + "`n")
-            [void]$sb.Append("$($resultText.TrimEnd())`n")
-            [void]$sb.Append('```')
+            [void]$sb.Append($resultFence + "`n")
+            [void]$sb.Append("$resultBody`n")
+            [void]$sb.Append($resultFence)
         }
     }
 

@@ -2,6 +2,30 @@
 
 . "$PSScriptRoot\chat-export-format-ws.ps1"
 
+function script:Get-ChatExportCodeFence
+{
+    # Backtick fence for a fenced block holding $Text, for renderers that wrap
+    # tool payloads. A payload line that is only a backtick run (indented at
+    # most three spaces) closes a fence at least that long, so the fence is
+    # one longer than the longest such line, and never shorter than three.
+    # Payloads with no such line keep the plain ``` fence.
+    param(
+        [AllowEmptyString()]
+        [string]$Text
+    )
+
+    $longest = 0
+    foreach ($line in ($Text -split "`n"))
+    {
+        $match = [regex]::Match($line, '^[ ]{0,3}(`{3,})[\t ]*\r?$')
+        if ($match.Success)
+        {
+            $longest = [Math]::Max($longest, $match.Groups[1].Value.Length)
+        }
+    }
+    return [string]::new([char]'`', [Math]::Max(3, $longest + 1))
+}
+
 function ConvertTo-ChatExportBytes
 {
     <#

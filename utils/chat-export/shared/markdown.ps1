@@ -56,9 +56,12 @@ function script:Get-ChatToolCallMarkdown
 
     $inputText = script:ConvertTo-ChatDisplayJson `
         -Value $Record.input -MaxLength $MaxToolInputLength
+    # Fences outgrow any backtick line in their payload; a result quoting
+    # Markdown would otherwise close the block early (Get-ChatExportCodeFence).
     $sb = [System.Text.StringBuilder]::new()
+    $inputFence = script:Get-ChatExportCodeFence $inputText
     [void]$sb.Append("**[tool: $($Record.tool_name)]**`n")
-    [void]$sb.Append('```json' + "`n$inputText`n" + '```')
+    [void]$sb.Append($inputFence + 'json' + "`n$inputText`n" + $inputFence)
 
     if (-not $ExcludeSet.Contains('tool-results') -and $null -ne $Record.response)
     {
@@ -67,7 +70,9 @@ function script:Get-ChatToolCallMarkdown
         $shortId = [string]$Record.tool_use_id
         if ($shortId.Length -gt 16) { $shortId = $shortId.Substring(0, 16) + '...' }
         [void]$sb.Append("`n`n**[result: $shortId]**`n")
-        [void]$sb.Append('```text' + "`n$($resultText.TrimEnd())`n" + '```')
+        $resultBody = $resultText.TrimEnd()
+        $resultFence = script:Get-ChatExportCodeFence $resultBody
+        [void]$sb.Append($resultFence + 'text' + "`n$resultBody`n" + $resultFence)
     }
 
     $markdown = $sb.ToString()

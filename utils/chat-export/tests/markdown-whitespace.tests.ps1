@@ -483,6 +483,56 @@ try
         Assert-Equal $toolInput.markup '<tag attr="x">' `
             "Codex $format tool-input JSON retains printable markup"
     }
+
+    # A tool result quoting Markdown (fenced block, indented closer) must not
+    # close the shared renderer's fence and swallow the final response.
+    $fencePath = Join-Path $tempRoot 'codex-fence-exchanges.jsonl'
+    Write-JsonlFixture -Path $fencePath -Value ([ordered]@{
+            _xid            = 'codex-fence-0000'
+            _thread_id      = 'cccccccc-cccc-cccc-cccc-cccccccccccc'
+            _exchange_start = '2026-12-21T00:00:00Z'
+            _model          = 'codex-fixture'
+            _user_label     = 'Researcher'
+            records         = @(
+                [ordered]@{ _type = 'prompt'; text = 'read the doc' },
+                [ordered]@{
+                    _type = 'tool_call'; tool_name = 'Read'; tool_use_id = 'fence-fixture'
+                    input = [ordered]@{ path = 'doc.md' }
+                    response = [ordered]@{ content = "Example:`n  ``````json`n  {`"a`": 1}`n  ``````  `nend of doc" }
+                },
+                [ordered]@{ _type = 'response'; phase = 'final_answer'; text = 'after the tool' }
+            )
+        })
+    $outsideFence = {
+        param([string]$Markdown, [string]$Needle)
+        $open = $null
+        foreach ($raw in ($Markdown -split "`n"))
+        {
+            $line = $raw -replace '^(?:[ ]{0,3}>[ ]?)+', ''
+            $fenceMatch = [regex]::Match($line, '^[ ]{0,3}(?<run>`{3,}|~{3,})(?<rest>.*)$')
+            if ($null -eq $open)
+            {
+                if ($line.Contains($Needle)) { return $true }
+                if ($fenceMatch.Success) { $open = $fenceMatch.Groups['run'].Value }
+            }
+            elseif ($fenceMatch.Success -and $fenceMatch.Groups['run'].Value[0] -eq $open[0] -and
+                $fenceMatch.Groups['run'].Value.Length -ge $open.Length -and
+                $fenceMatch.Groups['rest'].Value -match '^[\t ]*$')
+            { $open = $null }
+            elseif ($line.Contains($Needle)) { return $false }
+        }
+        throw "'$Needle' not found."
+    }
+    foreach ($format in @('Structural', 'House'))
+    {
+        $fenceMarkdown = ConvertTo-CodexMarkdown -ExchangesJsonlPath $fencePath `
+            -Format $format -Exclude @() -MaxToolInputLength $null
+        Assert-True (& $outsideFence $fenceMarkdown 'after the tool') `
+            "Codex $format response after a Markdown-quoting tool result is outside every fence"
+        Assert-True (-not (& $outsideFence $fenceMarkdown 'end of doc')) `
+            "Codex $format tool result body stays inside its fence"
+    }
+
     $codexForensic = ConvertTo-CodexMarkdown `
         -ExchangesJsonlPath $codexPath `
         -Format Structural `
