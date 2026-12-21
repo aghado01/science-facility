@@ -50,7 +50,8 @@ Provider adapters own source discovery, continuation/segment reconstruction,
 and provider-record parsing. Source bytes are read through the shared
 `Open-ChatSourceStream`: plain files as shareable live streams, `.zst` files
 decoded in place (.NET 11's decoder, or Python 3.14's `compression.zstd` on
-older runtimes). Codex uses it for compressed rollouts. They hand downstream code an asserted frozen-source
+older runtimes). Codex uses it for compressed rollouts. Adapters hand
+downstream code an asserted frozen-source
 object with `SnapshotPath`, `IndexPath`, `LineCount`, `TailDropped`, and
 `SourcePath`; provider-specific provenance is additive.
 
