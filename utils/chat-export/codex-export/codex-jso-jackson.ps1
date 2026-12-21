@@ -67,37 +67,58 @@ function script:Get-CodexMessageText
 {
     param([object]$Payload)
 
-    $parts = [System.Collections.Generic.List[string]]::new()
+    # Desktop can inject user-role context after turn_context and even
+    # after a genuine prompt. Never filter by a prefix a user might type.
+    $metadata = $Payload.internal_chat_message_metadata_passthrough
+    $kinds = @($metadata.content_item_kinds)
+    $origins = @($metadata.content_item_metadata)
+    $index = -1
+    $filtered = $false
+    $text = [Text.StringBuilder]::new()
+    $previousWasText = $false
     foreach ($block in @($Payload.content))
     {
+        $index++
         if ($null -eq $block) { continue }
-        switch ([string]$block.type)
+        if ($Payload.role -eq 'user' -and $metadata)
         {
-            { $_ -in @('input_text', 'output_text', 'text') }
+            $origin = [string]$origins[$index].provenance.type
+            $kind = [string]$kinds[$index]
+            $injected = if ($origin -and $origin -ne 'unknown') { $origin -ne 'user' }
+                else { $kind -and $kind -ne 'unknown' -and $kind -notlike 'user.*' }
+            if ($injected)
             {
-                if (-not [string]::IsNullOrWhiteSpace([string]$block.text))
-                {
-                    [void]$parts.Add(([string]$block.text).TrimEnd())
-                }
-            }
-            { $_ -in @('local_image', 'localImage') }
-            {
-                if ($block.path) { [void]$parts.Add("[local image: $($block.path)]") }
-            }
-            { $_ -in @('input_image', 'image', 'image_url') }
-            {
-                [void]$parts.Add('[image]')
+                $filtered = $true
+                continue
             }
         }
+        $isText = $block.type -in 'input_text', 'output_text', 'text'
+        $part = switch ([string]$block.type)
+        {
+            { $isText } { [string]$block.text }
+            { $_ -in @('local_image', 'localImage') }
+            {
+                if ($block.path) { "[local image: $($block.path)]" }
+            }
+            { $_ -in @('input_image', 'image', 'image_url') } { '[image]' }
+        }
+        if ([string]::IsNullOrEmpty($part)) { continue }
+        # Long prompts can be split mid-word. Only insert separators around
+        # images or between distinct assistant blocks.
+        if ($text.Length -and -not ($Payload.role -eq 'user' -and $previousWasText -and $isText))
+        {
+            [void]$text.Append("`n`n")
+        }
+        [void]$text.Append($part)
+        $previousWasText = $isText
     }
 
-    if ($parts.Count -eq 0 -and
+    if ($text.Length -eq 0 -and -not $filtered -and
         -not [string]::IsNullOrWhiteSpace([string]$Payload.message))
     {
-        [void]$parts.Add(([string]$Payload.message).TrimEnd())
+        return ([string]$Payload.message).TrimEnd()
     }
-
-    return ($parts -join "`n`n")
+    return $text.ToString().TrimEnd()
 }
 
 function script:Get-CodexReasoningText
@@ -124,6 +145,32 @@ function script:Get-CodexReasoningText
     return ($parts -join "`n`n")
 }
 
+function script:Open-CodexRolloutStream
+{
+    param([string]$Path)
+
+    $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
+    $file = [System.IO.File]::Open($Path, 'Open', 'Read', $share)
+    if (-not $Path.EndsWith('.zst', [StringComparison]::OrdinalIgnoreCase)) { return $file }
+
+    # history_base offsets refer to the original JSONL, even after archiving.
+    # Stream it directly so the rollout directory stays untouched.
+    try
+    {
+        if (-not ('System.IO.Compression.ZstandardStream' -as [type]))
+        {
+            throw "Compressed Codex rollouts require PowerShell on .NET 11 or newer: $Path"
+        }
+        return [System.IO.Compression.ZstandardStream]::new(
+            $file, [System.IO.Compression.CompressionMode]::Decompress)
+    }
+    catch
+    {
+        $file.Dispose()
+        throw
+    }
+}
+
 function script:Get-CodexSessionMeta
 {
     param(
@@ -132,9 +179,7 @@ function script:Get-CodexSessionMeta
     )
 
     $encoding = [System.Text.UTF8Encoding]::new($false)
-    $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
-    $fs = [System.IO.FileStream]::new(
-        $Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+    $fs = script:Open-CodexRolloutStream $Path
     $sr = [System.IO.StreamReader]::new($fs, $encoding)
     try
     {
@@ -193,24 +238,19 @@ function script:Get-CodexJsonlNewlineStats
         [Nullable[long]]$ByteLength = $null
     )
 
-    $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
-    $fs = [System.IO.FileStream]::new(
-        $Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+    $fs = script:Open-CodexRolloutStream $Path
     try
     {
-        [long]$sourceLength = $fs.Length
-        [long]$scanLength = if ($null -eq $ByteLength)
-        {
-            $sourceLength
-        }
-        else
-        {
-            [long]$ByteLength
-        }
-        if ($scanLength -gt $sourceLength)
+        # Freeze the initial length for live files. Compressed streams have
+        # no seekable length, so count decoded bytes up to EOF or the cutoff.
+        $toEnd = -not $fs.CanSeek -and $null -eq $ByteLength
+        [long]$scanLength = if ($null -ne $ByteLength) { $ByteLength }
+            elseif ($toEnd) { [long]::MaxValue }
+            else { $fs.Length }
+        if ($fs.CanSeek -and $scanLength -gt $fs.Length)
         {
             throw ("Codex rollout span requests $scanLength bytes, but the source " +
-                "contains only $sourceLength bytes: $Path")
+                "contains only $($fs.Length) bytes: $Path")
         }
 
         [byte[]]$buffer = [byte[]]::new(1048576)
@@ -227,6 +267,7 @@ function script:Get-CodexJsonlNewlineStats
             $read = $fs.Read($buffer, 0, $wanted)
             if ($read -le 0)
             {
+                if ($toEnd) { break }
                 throw "Codex rollout changed while reading its byte span: $Path"
             }
 
@@ -248,8 +289,8 @@ function script:Get-CodexJsonlNewlineStats
         }
 
         return [pscustomobject]@{
-            SourceLength          = $sourceLength
-            ScannedByteLength     = $scanLength
+            SourceLength          = $scanned
+            ScannedByteLength     = $scanned
             NewlineCount          = $newlineCount
             PreviousNewlineOffset = $previousNewlineOffset
             LastNewlineOffset     = $lastNewlineOffset
@@ -277,16 +318,17 @@ function script:Read-CodexByteRange
         throw "Codex JSONL record exceeds the supported in-memory size: $Length bytes."
     }
 
-    $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
-    $fs = [System.IO.FileStream]::new(
-        $Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+    $fs = script:Open-CodexRolloutStream $Path
     try
     {
-        if ($Offset + $Length -gt $fs.Length)
+        if ($fs.CanSeek)
         {
-            throw "Codex rollout changed while reading its final record: $Path"
+            $fs.Position = $Offset
         }
-        $fs.Position = $Offset
+        else
+        {
+            script:Copy-CodexStreamPrefix -Source $fs -Destination ([IO.Stream]::Null) -ByteLength $Offset
+        }
         [byte[]]$bytes = [byte[]]::new([int]$Length)
         $readTotal = 0
         while ($readTotal -lt $bytes.Length)
@@ -415,6 +457,8 @@ function script:Get-CodexPrefixInfo
     }
 }
 
+$script:CodexUuidAtom = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+
 function script:Get-CodexPhysicalSegmentId
 {
     param(
@@ -425,11 +469,11 @@ function script:Get-CodexPhysicalSegmentId
         [string]$ThreadId
     )
 
-    $uuidAtom = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+    $uuidAtom = $script:CodexUuidAtom
     $escapedThreadId = [regex]::Escape($ThreadId)
     $match = [regex]::Match(
         [System.IO.Path]::GetFileName($Path),
-        "-$escapedThreadId(?:_(?<segment>$uuidAtom))?\.jsonl$",
+        "-$escapedThreadId(?:_(?<segment>$uuidAtom))?\.jsonl(?:\.zst)?$",
         [Text.RegularExpressions.RegexOptions]::IgnoreCase)
     if (-not $match.Success) { return $null }
     if ($match.Groups['segment'].Success)
@@ -439,48 +483,23 @@ function script:Get-CodexPhysicalSegmentId
     return $ThreadId.ToLowerInvariant()
 }
 
-function Resolve-CodexThreadPath
+function script:Get-CodexRolloutCandidates
 {
-    <#
-    .SYNOPSIS
-        Resolve a logical Codex thread into its canonical rollout-segment chain.
-    .DESCRIPTION
-        Newer Codex runtimes can split one logical thread across physical JSONL
-        rollouts. A child session_meta.history_base names its predecessor and
-        the exact byte prefix retained from it. This resolver follows those
-        links backward, validates every prefix/ordinal boundary, and returns a
-        manifest while retaining RolloutPath as the selected leaf for callers
-        written against the earlier single-file contract.
-    #>
-    [CmdletBinding()]
     param(
-        [Parameter(Mandatory)]
         [string]$ThreadId,
-
-        [string]$CodexHome,
-
-        [string]$LeafSegmentId
+        [string]$ResolvedHome,
+        [string]$PhysicalId
     )
 
-    $uuidPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    $uuidPattern = "^${script:CodexUuidAtom}$"
     if ($ThreadId -notmatch $uuidPattern)
     {
         throw "Malformed Codex thread id: '$ThreadId'. Expected an 8-4-4-4-12 UUID."
     }
     $ThreadId = $ThreadId.ToLowerInvariant()
-    if (-not [string]::IsNullOrWhiteSpace($LeafSegmentId))
-    {
-        if ($LeafSegmentId -notmatch $uuidPattern)
-        {
-            throw "Malformed Codex leaf segment id: '$LeafSegmentId'. Expected an 8-4-4-4-12 UUID."
-        }
-        $LeafSegmentId = $LeafSegmentId.ToLowerInvariant()
-    }
-
-    $resolvedHome = Get-CodexHome -CodexHome $CodexHome
     $sessionsDir = [System.IO.Path]::Combine($resolvedHome, 'sessions')
     $archivedDir = [System.IO.Path]::Combine($resolvedHome, 'archived_sessions')
-    $pattern = "*-$ThreadId*.jsonl"
+    $pattern = "*-$ThreadId*.jsonl*"
     $hits = [System.Collections.Generic.HashSet[string]]::new(
         [StringComparer]::OrdinalIgnoreCase)
 
@@ -508,6 +527,7 @@ function Resolve-CodexThreadPath
     {
         $segmentId = script:Get-CodexPhysicalSegmentId -Path $path -ThreadId $ThreadId
         if ([string]::IsNullOrWhiteSpace($segmentId)) { continue }
+        if ($PhysicalId -and $segmentId -ne $PhysicalId) { continue }
 
         $meta = script:Get-CodexSessionMeta -Path $path
         if ($null -eq $meta)
@@ -562,6 +582,35 @@ function Resolve-CodexThreadPath
         })
     }
 
+    return $candidates.ToArray()
+}
+
+function Resolve-CodexThreadPath
+{
+    <#
+    .SYNOPSIS
+        Resolve a logical Codex thread into its canonical rollout-segment chain.
+    .DESCRIPTION
+        A child session_meta.history_base names its predecessor and the exact
+        byte prefix retained from it. Follow those links backward, validate
+        every prefix/ordinal boundary and return the selected leaf and spans.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ThreadId,
+        [string]$CodexHome,
+        [string]$LeafSegmentId
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($LeafSegmentId) -and
+        $LeafSegmentId -notmatch "^${script:CodexUuidAtom}$")
+    {
+        throw "Malformed Codex leaf segment id: '$LeafSegmentId'. Expected an 8-4-4-4-12 UUID."
+    }
+    $ThreadId = $ThreadId.ToLowerInvariant()
+    $resolvedHome = Get-CodexHome -CodexHome $CodexHome
+    $candidates = @(script:Get-CodexRolloutCandidates -ThreadId $ThreadId -ResolvedHome $resolvedHome)
     if ($candidates.Count -eq 0)
     {
         throw "No Codex rollout found for thread $ThreadId under $resolvedHome."
@@ -645,6 +694,33 @@ function Resolve-CodexThreadPath
         }
         [void]$reverseChain.Add($cursor)
         if ([string]::IsNullOrWhiteSpace($cursor.PredecessorSegmentId)) { break }
+        # A fork can retain a prefix of a different logical thread. Only
+        # follow its declared parent, never include other parent leaves in
+        # selection, and never infer ancestry from forked_from_id alone.
+        if (-not $candidateById.ContainsKey($cursor.PredecessorSegmentId) -and
+            ($cursor.Meta.forked_from_id -or $cursor.ThreadId -ne $ThreadId))
+        {
+            $parentId = $cursor.ThreadId
+            if ($cursor.Meta.forked_from_id)
+            {
+                $forkOrdinal = script:ConvertTo-CodexNonNegativeInt64 `
+                    -Value $cursor.Meta.forked_from_ordinal_exclusive -Label 'forked_from_ordinal_exclusive'
+                if ($forkOrdinal -ne $cursor.BaseOrdinal)
+                {
+                    throw "Codex fork ordinal mismatch at segment '$($cursor.SegmentId)'."
+                }
+                $parentId = [string]$cursor.Meta.forked_from_id
+            }
+            foreach ($parent in @(script:Get-CodexRolloutCandidates `
+                    -ThreadId $parentId -ResolvedHome $resolvedHome -PhysicalId $cursor.PredecessorSegmentId))
+            {
+                if ($candidateById.ContainsKey($parent.SegmentId))
+                {
+                    throw "Duplicate Codex physical segment id '$($parent.SegmentId)' in fork history."
+                }
+                $candidateById.Add($parent.SegmentId, $parent)
+            }
+        }
         if (-not $candidateById.ContainsKey($cursor.PredecessorSegmentId))
         {
             throw ("Codex physical segment '$($cursor.SegmentId)' references missing " +
@@ -733,7 +809,7 @@ function Resolve-CodexThreadPath
         Source            = $selectedMeta.source
         SessionId         = [string]$selectedMeta.session_id
         ThreadSource      = [string]$selectedMeta.thread_source
-        CandidateCount    = $candidates.Count
+        CandidateCount    = $candidateById.Count
         SegmentCount      = $spans.Count
         Fragmented        = $spans.Count -gt 1
         SelectedSegmentId = $selected.SegmentId
@@ -774,11 +850,11 @@ function New-CodexJsonlSnapshot
         -FileName $FileName
 }
 
-function script:Copy-CodexFilePrefix
+function script:Copy-CodexStreamPrefix
 {
     param(
         [Parameter(Mandatory)]
-        [string]$Path,
+        [System.IO.Stream]$Source,
 
         [Parameter(Mandatory)]
         [System.IO.Stream]$Destination,
@@ -787,31 +863,19 @@ function script:Copy-CodexFilePrefix
         [long]$ByteLength
     )
 
-    $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
-    $source = [System.IO.FileStream]::new(
-        $Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
-    try
+    [byte[]]$buffer = [byte[]]::new(1048576)
+    [long]$remaining = $ByteLength
+    while ($remaining -gt 0)
     {
-        if ($ByteLength -gt $source.Length)
+        $wanted = [int][Math]::Min([long]$buffer.Length, $remaining)
+        $read = $Source.Read($buffer, 0, $wanted)
+        if ($read -le 0)
         {
-            throw ("Codex rollout span requests $ByteLength bytes, but the source " +
-                "contains only $($source.Length) bytes: $Path")
+            throw "Codex rollout ended before the requested $ByteLength bytes."
         }
-        [byte[]]$buffer = [byte[]]::new(1048576)
-        [long]$remaining = $ByteLength
-        while ($remaining -gt 0)
-        {
-            $wanted = [int][Math]::Min([long]$buffer.Length, $remaining)
-            $read = $source.Read($buffer, 0, $wanted)
-            if ($read -le 0)
-            {
-                throw "Codex rollout changed while copying its canonical span: $Path"
-            }
-            $Destination.Write($buffer, 0, $read)
-            $remaining -= $read
-        }
+        $Destination.Write($buffer, 0, $read)
+        $remaining -= $read
     }
-    finally { $source.Dispose() }
 }
 
 function New-CodexThreadSnapshot
@@ -893,10 +957,12 @@ function New-CodexThreadSnapshot
                 }
             }
 
-            script:Copy-CodexFilePrefix `
-                -Path $segment.Path `
-                -Destination $destination `
-                -ByteLength $byteLength
+            $source = script:Open-CodexRolloutStream $segment.Path
+            try
+            {
+                script:Copy-CodexStreamPrefix -Source $source -Destination $destination -ByteLength $byteLength
+            }
+            finally { $source.Dispose() }
             if ($needsTerminatingNewline)
             {
                 $destination.WriteByte(0x0A)
@@ -1097,7 +1163,21 @@ function Get-CodexExchanges
     }
 
     $closeExchange = {
+        param([string]$TurnStatus)
+        # Compaction can emit another turn_context. Do not carry its
+        # permission to start an exchange past the end of the task.
+        $state.AcceptUser = $false
         if ($null -eq $state.Current) { return }
+        if ($TurnStatus)
+        {
+            # Steering messages can open multiple exchanges in one task.
+            $state.Current._status = $TurnStatus
+            for ($i = $exchanges.Count - 1; $i -ge 0 -and $state.Current._turn_id; $i--)
+            {
+                if ($exchanges[$i]._turn_id -ne $state.Current._turn_id) { break }
+                $exchanges[$i]._status = $TurnStatus
+            }
+        }
         $state.Current._exchange_end = $state.Current._last_timestamp
         $state.Current._turn_count = $state.Current.records.Count
         $state.Current.Remove('_last_timestamp')
@@ -1113,6 +1193,23 @@ function Get-CodexExchanges
         {
             $state.Current._last_timestamp = [string]$Atomic._timestamp
         }
+    }
+
+    $addResponse = {
+        param([object]$Message)
+        if (-not $state.Current) { return }
+        $text = script:Get-CodexMessageText $Message
+        if ([string]::IsNullOrWhiteSpace($text)) { return }
+        $response = [ordered]@{
+            _type        = 'response'
+            _source_uuid = if ($Message.id) { [string]$Message.id } else { $ThreadId }
+            _timestamp   = $timestamp
+            _turn_id     = $state.CurrentTurnId
+            phase        = if ($Message.phase) { [string]$Message.phase } else { 'final_answer' }
+            text         = $text
+        }
+        if ($Message.delivery -eq 'async') { $response.delivery = 'async' }
+        & $addAtomic $response
     }
 
     foreach ($line in [System.IO.File]::ReadLines($SnapshotPath))
@@ -1139,21 +1236,13 @@ function Get-CodexExchanges
                 }
                 'task_complete'
                 {
-                    if ($state.Current)
-                    {
-                        $state.Current._status = 'completed'
-                        $state.Current._last_timestamp = $timestamp
-                    }
-                    & $closeExchange
+                    if ($state.Current) { $state.Current._last_timestamp = $timestamp }
+                    & $closeExchange 'completed'
                 }
                 'turn_aborted'
                 {
-                    if ($state.Current)
-                    {
-                        $state.Current._status = 'interrupted'
-                        $state.Current._last_timestamp = $timestamp
-                    }
-                    & $closeExchange
+                    if ($state.Current) { $state.Current._last_timestamp = $timestamp }
+                    & $closeExchange 'interrupted'
                 }
                 'thread_rolled_back'
                 {
@@ -1168,6 +1257,15 @@ function Get-CodexExchanges
                         {
                             $exchanges.RemoveAt($exchanges.Count - 1)
                         }
+                    }
+                }
+                'item_completed'
+                {
+                    # Async questions have no assistant response_item.
+                    # Ordinary UI items duplicate the response lane.
+                    if ($payload.item.type -eq 'AgentMessage' -and $payload.item.delivery -eq 'async')
+                    {
+                        & $addResponse $payload.item
                     }
                 }
                 'sub_agent_activity'
@@ -1206,13 +1304,13 @@ function Get-CodexExchanges
             'message'
             {
                 $role = [string]$payload.role
-                $text = script:Get-CodexMessageText $payload
 
                 if ($role -eq 'user')
                 {
-                    # Desktop bootstrap can persist model-visible user context
-                    # before turn_context. It is not a visible human turn.
+                    # Older rollouts without origin metadata put bootstrap
+                    # context before turn_context.
                     if (-not $state.AcceptUser -and $null -eq $state.Current) { continue }
+                    $text = script:Get-CodexMessageText $payload
                     if ([string]::IsNullOrWhiteSpace($text)) { continue }
 
                     & $closeExchange
@@ -1245,35 +1343,9 @@ function Get-CodexExchanges
                     }
                     $state.AcceptUser = $false
                 }
-                elseif ($role -eq 'assistant' -and
-                    $state.Current -and
-                    -not [string]::IsNullOrWhiteSpace($text))
-                {
-                    & $addAtomic ([ordered]@{
-                        _type        = 'response'
-                        _source_uuid = if ($payload.id) { [string]$payload.id } else { $ThreadId }
-                        _timestamp   = $timestamp
-                        _turn_id     = $state.CurrentTurnId
-                        phase        = if ($payload.phase) { [string]$payload.phase } else { 'final_answer' }
-                        text         = $text
-                    })
-                }
+                elseif ($role -eq 'assistant') { & $addResponse $payload }
             }
-            'agent_message'
-            {
-                $text = script:Get-CodexMessageText $payload
-                if ($state.Current -and -not [string]::IsNullOrWhiteSpace($text))
-                {
-                    & $addAtomic ([ordered]@{
-                        _type        = 'response'
-                        _source_uuid = if ($payload.id) { [string]$payload.id } else { $ThreadId }
-                        _timestamp   = $timestamp
-                        _turn_id     = $state.CurrentTurnId
-                        phase        = if ($payload.phase) { [string]$payload.phase } else { 'final_answer' }
-                        text         = $text
-                    })
-                }
-            }
+            'agent_message' { & $addResponse $payload }
             'reasoning'
             {
                 $text = script:Get-CodexReasoningText $payload

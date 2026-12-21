@@ -16,8 +16,10 @@ Inside a Codex task:
 & "D:\aghado01\science-facility\utils\chat-export\codex-export\Export-CodexChat.ps1"
 ```
 
-The wrapper reads the exact task identifier from `$env:CODEX_THREAD_ID`.
-It never guesses from modification times. By default, Markdown is written to
+The `chat-export` skill runs the wrapper in the task's own PowerShell process.
+Persistent MCP shells can lack `$env:CODEX_THREAD_ID`. If the variable is
+missing, the wrapper requires an explicit `-ThreadId` and never guesses from
+modification times. By default, Markdown is written to
 `$env:JSO_EXPORT_DIR`, or `D:\aghado01\.discussion` when that variable is unset.
 The exchanges JSONL and its `.jidx` remain in the returned working directory.
 
@@ -42,7 +44,8 @@ into model context.
 
 ## Markdown controls
 
-The default is a clean model-feeding export:
+The default Markdown contains prompts, final replies and async questions.
+It omits progress updates, tool data and markers. The equivalent command is
 
 ```powershell
 & "$PWD\Export-CodexChat.ps1" `
@@ -50,7 +53,9 @@ The default is a clean model-feeding export:
     -Exclude thinking,commentary,tool-calls,tool-results,subagents,synthetic,timestamps,session-markers,exchange-markers
 ```
 
-Pass an empty exclusion list to retain every supported component:
+An explicit `-Exclude` replaces the whole list. The skill uses
+`-Exclude synthetic` for a verbose export. Pass an empty exclusion list to
+retain every supported component.
 
 ```powershell
 & "$PWD\Export-CodexChat.ps1" -Format House -Exclude @()
@@ -164,9 +169,21 @@ Atomic record types currently emitted:
 - `tool_call` with a matched `response` when present
 - `subagent` activity marker
 
-The parser consumes `response_item` records as the canonical content lane and
-does not duplicate corresponding `event_msg` UI events. Rollback records remove
-rolled-back turns from the exported IR.
+The parser uses `response_item` messages and ignores their ordinary
+`event_msg` mirrors. An `item_completed` event with an `AgentMessage` marked
+`delivery: async` supplies a separate response, such as a question asked
+during tool use.
+
+Desktop can store workspace rules, environment details and skill instructions
+as user-role blocks after `turn_context`. The parser checks each block's
+provenance and falls back to `content_item_kinds` to separate injected context
+from the user's own text and images. Older records without those fields keep
+the positional bootstrap check. Adjacent prompt fragments rejoin without
+added whitespace.
+
+Each mid-turn user message opens another exchange. Exchanges in the same
+turn share its completion, interruption or rollback. Tasks initiated solely
+by another thread have no human prompt and do not open an exchange.
 
 ## Storage and active tasks
 
@@ -179,12 +196,20 @@ Codex rollouts are resolved from:
 %CODEX_HOME%\archived_sessions\rollout-*-<thread-id>_<segment-id>.jsonl
 ```
 
-All filename candidates must carry the requested logical id in their leading
-`session_meta`. A suffixed UUID is the physical segment id. When a segment has
-`session_meta.history_base`, its `thread_id` names the predecessor segment and
-its byte offset and cumulative ordinal define the exact retained predecessor
-prefix. The resolver moonwalks those links and concatenates only the committed
-prefixes; abandoned or replayed ancestor tails are not exported.
+Each path can also end in `.jsonl.zst`. Compressed rollouts use the native
+`ZstandardStream` in PowerShell on .NET 11 or later. The exporter reads
+them in place and measures offsets in decoded JSONL bytes. Plain JSONL
+continues to work on older runtimes. Snapshots and exchanges are always
+uncompressed, even for archived chats. They can contain context and tool
+data excluded from Markdown.
+
+Each filename's logical id must match its leading `session_meta.id`. A
+suffixed UUID is the physical segment id. In `session_meta.history_base`,
+`thread_id` names the predecessor segment. The byte offset and cumulative
+record count define the retained prefix. A fork can refer to another
+logical thread through `forked_from_id` when its fork cutoff agrees with
+`history_base`. Only the named predecessor contributes history. Later
+parent turns stay out of the fork.
 
 If several graph leaves exist, the unique leaf with the greatest cumulative
 logical ordinal is selected. Equal leaves fail explicitly instead of falling

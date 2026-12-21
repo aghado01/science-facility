@@ -370,6 +370,58 @@ try
     Assert-True ($snapshotText.Contains('root prompt')) 'root retained prefix is included'
     Assert-True ($snapshotText.Contains('leaf prompt')) 'leaf records are included'
 
+    # A fork names a physical segment of another logical thread. Its own
+    # leaf wins even if the parent continued after the fork.
+    $forkId = '44444444-4444-4444-8444-444444444444'
+    $forkPath = Get-CodexFixtureRolloutPath -CodexHome $codexHome -ThreadId $forkId `
+        -Stamp '2026-08-27T00-00-04'
+    $fork = @(New-CodexFixtureSegmentRecords -ThreadId $forkId -Prompt 'fork prompt' `
+        -TurnId 'fork-turn' -Timestamp '2026-08-27T00:00:04Z' -HistoryBase $leafHistory)
+    $fork[0].payload.forked_from_id = $threadId
+    $fork[0].payload.forked_from_ordinal_exclusive = 11
+    [void](Write-CodexFixtureJsonl -Path $forkPath -Records $fork)
+    Assert-ThrowsLike { Resolve-CodexThreadPath -ThreadId $forkId -CodexHome $codexHome } `
+        'fork ordinal mismatch' 'conflicting fork cutoff rejected'
+    $fork[0].payload.forked_from_ordinal_exclusive = 12
+    [void](Write-CodexFixtureJsonl -Path $forkPath -Records $fork)
+    $forkResult = Invoke-CodexThreadExport -ThreadId $forkId -CodexHome $codexHome `
+        -WorkingDir (Join-Path $temporaryRoot 'fork-work') -RunThrough Exchanges
+    Assert-Equal $forkResult.Stats.SegmentCount 3 'fork follows the precise parent chain'
+    Assert-Equal $forkResult.RolloutPath $forkPath 'fork remains the selected leaf'
+    $forkExchanges = @(Get-CodexExchanges -ThreadId $forkId -SnapshotPath $forkResult.SnapshotPath)
+    Assert-Equal ($forkExchanges | ForEach-Object { $_.records[0].text } | Join-String -Separator '|') `
+        'root prompt|middle prompt|fork prompt' 'fork excludes abandoned and later parent turns'
+
+    # Exercise mixed storage and a compressed selected leaf. Byte offsets
+    # must still apply to the original, uncompressed UTF-8 stream.
+    if ('System.IO.Compression.ZstandardStream' -as [type])
+    {
+        foreach ($path in @($rootPath, $leafPath))
+        {
+            $file = [IO.File]::Create("$path.zst")
+            $encoder = [IO.Compression.ZstandardStream]::new($file, [IO.Compression.CompressionLevel]::Fastest)
+            try { $encoder.Write([IO.File]::ReadAllBytes($path)) }
+            finally { $encoder.Dispose() }
+            [IO.File]::Move($path, "$path.original")
+        }
+        $compressed = Invoke-CodexThreadExport -ThreadId $threadId -CodexHome $codexHome `
+            -WorkingDir (Join-Path $temporaryRoot 'compressed-work') -RunThrough Exchanges
+        Assert-Equal $compressed.RolloutPaths[0] "$rootPath.zst" 'compressed archived parent'
+        Assert-Equal $compressed.RolloutPath "$leafPath.zst" 'compressed active leaf'
+        Assert-Equal (Get-FileHash -LiteralPath $compressed.SnapshotPath).Hash `
+            (Get-FileHash -LiteralPath $result.SnapshotPath).Hash 'identical canonical JSONL after decompression'
+        Assert-Equal $compressed.Stats.DiscardedBytes $result.Stats.DiscardedBytes 'uncompressed offsets'
+        [IO.File]::WriteAllBytes("$leafPath.zst", [byte[]](0x28, 0xb5, 0x2f, 0xfd))
+        Assert-ThrowsLike { Resolve-CodexThreadPath -ThreadId $threadId -CodexHome $codexHome } `
+            'truncated|session_meta|decod' 'corrupt compressed leaf cannot silently fall back to a parent'
+    }
+    else
+    {
+        [IO.File]::Move($leafPath, "$leafPath.zst")
+        Assert-ThrowsLike { Resolve-CodexThreadPath -ThreadId $threadId -CodexHome $codexHome } `
+            'require PowerShell on .NET 11' 'explain missing Zstandard decoder'
+    }
+
     # A single exact-name rollout preserves the legacy behavior while dropping
     # a concurrently appended incomplete JSON tail.
     $tailThreadId = 'bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb'
@@ -544,6 +596,117 @@ try
         -Action { Resolve-CodexThreadPath -ThreadId 'not-a-uuid' -CodexHome $codexHome } `
         -Pattern 'Malformed Codex thread id' `
         -Label 'malformed logical thread id fails'
+
+    # Replay the Desktop trigger with its actual defaults, isolated from the
+    # caller's Codex home and output directory. UI events mirror ordinary
+    # messages, but an async question has only an item_completed record.
+    $desktopHome = Join-Path $temporaryRoot 'desktop-home'
+    $desktopPath = Get-CodexFixtureRolloutPath -CodexHome $desktopHome -ThreadId $threadId `
+        -Stamp '2026-12-21T00-00-00'
+    $ts = '2026-12-21T00:00:00Z'
+    $turn = @(New-CodexFixtureSegmentRecords -ThreadId $threadId -TurnId 'desktop' `
+        -Prompt 'first request' -Timestamp $ts)
+    $turn[3].payload.content = @(
+        @{ type = 'input_text'; text = 'first ' }
+        @{ type = 'input_text'; text = 'requ' }
+        @{ type = 'input_text'; text = 'est' }
+    )
+    $turn[3].payload.internal_chat_message_metadata_passthrough = @{
+        content_item_kinds = @('user.text', 'user.text', 'user.text')
+    }
+    $desktopRecords = @(
+        $turn[0..2]
+        @{ timestamp = $ts; type = 'response_item'; payload = @{
+            type = 'message'; role = 'user'; content = @(
+                @{ type = 'input_text'; text = 'workspace rules' }
+                @{ type = 'input_text'; text = 'environment details' }
+            )
+            internal_chat_message_metadata_passthrough = @{
+                content_item_kinds = @('agents_md.instructions', 'environments.environment_context')
+            }
+        } }
+        $turn[3]
+        @{ timestamp = $ts; type = 'event_msg'; payload = @{
+            type = 'item_completed'; item = @{ type = 'UserMessage'; content = $turn[3].payload.content }
+        } }
+        @{ timestamp = $ts; type = 'response_item'; payload = @{
+            type = 'message'; role = 'user'; content = @(@{ type = 'input_text'; text = 'skill body' })
+            internal_chat_message_metadata_passthrough = @{
+                content_item_metadata = @(@{ provenance = @{ type = 'skills' } })
+            }
+        } }
+        @{ timestamp = $ts; type = 'response_item'; payload = @{
+            type = 'message'; role = 'assistant'; phase = 'commentary'
+            content = @(@{ type = 'output_text'; text = 'work update' })
+        } }
+        @{ timestamp = $ts; type = 'event_msg'; payload = @{
+            type = 'item_completed'; item = @{
+                type = 'AgentMessage'; phase = 'final_answer'; delivery = 'async'; id = 'question'
+                content = @(@{ type = 'Text'; text = 'Which one?' })
+            }
+        } }
+        @{ timestamp = $ts; type = 'response_item'; payload = @{
+            type = 'message'; role = 'user'; content = @(
+                @{ type = 'input_text'; text = 'page context' }
+                @{ type = 'input_text'; text = '# AGENTS.md typed by user' }
+                @{ type = 'input_image'; image_url = 'data:image/png;base64,AA==' }
+            )
+            internal_chat_message_metadata_passthrough = @{
+                content_item_kinds = @('additional_content.page', 'user.text', 'user.image')
+                content_item_metadata = @(
+                    @{ provenance = @{ type = 'harness' } }
+                    @{ provenance = @{ type = 'user' } }
+                    @{ provenance = @{ type = 'user' } }
+                )
+            }
+        } }
+        @{ timestamp = $ts; type = 'event_msg'; payload = @{
+            type = 'item_completed'; item = @{
+                type = 'AgentMessage'; phase = 'final_answer'; content = $turn[4].payload.content
+            }
+        } }
+        $turn[4]
+        $turn[2] # Compaction repeats turn_context before task_complete.
+        $turn[5]
+        @{ timestamp = $ts; type = 'response_item'; payload = @{
+            type = 'message'; role = 'user'; content = @(@{ type = 'input_text'; text = 'fork context' })
+            internal_chat_message_metadata_passthrough = @{ content_item_kinds = @('unknown') }
+        } }
+    )
+    [void](Write-CodexFixtureJsonl -Path $desktopPath -Records $desktopRecords)
+    $wrapper = "$PSScriptRoot\..\codex-export\Export-CodexChat.ps1"
+    $savedHome, $savedId, $savedDir = $env:CODEX_HOME, $env:CODEX_THREAD_ID, $env:JSO_EXPORT_DIR
+    try
+    {
+        $env:CODEX_HOME = $desktopHome
+        $env:JSO_EXPORT_DIR = Join-Path $temporaryRoot 'desktop-output'
+        $env:CODEX_THREAD_ID = $null
+        Assert-ThrowsLike { & $wrapper } 'No Codex thread id' 'trigger never guesses the latest thread'
+        $env:CODEX_THREAD_ID = $threadId
+        $trigger = & $wrapper 6>$null
+        Assert-Equal $trigger.RolloutPath $desktopPath 'trigger resolves exact active thread'
+        Assert-Equal $trigger.MarkdownPath (Join-Path $env:JSO_EXPORT_DIR "Codex-$threadId.md") 'trigger output'
+        Assert-Equal $trigger.Stats.ExchangeCount 2 'only real user prompts open exchanges'
+        $md = [IO.File]::ReadAllText($trigger.MarkdownPath)
+        Assert-True ($md -notmatch 'workspace rules|environment details|page context|skill body|work update|fork context') `
+            'default Markdown omits injected context and commentary'
+        Assert-True ($md.Contains('# AGENTS.md typed by user') -and $md.Contains('[image]')) `
+            'user text and images survive mixed-origin messages'
+        Assert-Equal ([regex]::Matches($md, 'Which one\?').Count) 1 'async question included once'
+        Assert-Equal ([regex]::Matches($md, 'response to first request').Count) 1 'final reply included once'
+        $rows = @(Get-Content -LiteralPath $trigger.ExchangesPath | ForEach-Object { $_ | ConvertFrom-Json })
+        Assert-Equal $rows[0].records[0].text 'first request' 'split prompt rejoins exactly'
+        Assert-Equal $rows[0].records[2].delivery 'async' 'async delivery is preserved'
+        Assert-Equal ($rows._status -join ',') 'completed,completed' 'steering shares the terminal status'
+        $verboseExport = & $wrapper -Exclude synthetic -OutputPrefix verbose 6>$null
+        $verboseText = [IO.File]::ReadAllText($verboseExport.MarkdownPath)
+        Assert-True ($verboseText.Contains('work update') -and -not $verboseText.Contains('skill body')) `
+            'verbose trigger includes commentary without injected skill text'
+    }
+    finally
+    {
+        $env:CODEX_HOME, $env:CODEX_THREAD_ID, $env:JSO_EXPORT_DIR = $savedHome, $savedId, $savedDir
+    }
 
     Write-Host "PASS: $script:AssertionCount Codex export assertions" -ForegroundColor Green
 }
