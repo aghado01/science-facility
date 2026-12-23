@@ -38,8 +38,9 @@
 # by the rules in claude-export/claude-harness.ps1.
 #
 # Not an option: a human's own words are always kept, including messages sent
-# while the assistant was working (Claude renders them as mid-turn blocks
-# inside the exchange; Codex opens a new exchange for each).
+# while the assistant was working. Every client records those as interjection
+# records inside the turn's exchange, rendered as "(mid-turn)" blocks between
+# what the assistant said before and after them.
 
 class ChatExportExclude : System.Management.Automation.IValidateSetValuesGenerator
 {

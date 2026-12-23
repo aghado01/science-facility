@@ -737,29 +737,50 @@ try
         $trigger = & $wrapper 6>$null
         Assert-Equal $trigger.RolloutPath $desktopPath 'trigger resolves exact active thread'
         Assert-Equal $trigger.MarkdownPath (Join-Path $env:JSO_EXPORT_DIR "Codex-$threadId.md") 'trigger output'
-        Assert-Equal $trigger.Stats.ExchangeCount 2 'only real user prompts open exchanges'
+        Assert-Equal $trigger.Stats.ExchangeCount 1 'a message sent mid-turn stays in its exchange'
         $md = [IO.File]::ReadAllText($trigger.MarkdownPath)
         Assert-True ($md -notmatch 'workspace rules|environment details|page context|skill body|work update|fork context') `
             'default Markdown omits injected context and commentary'
         Assert-True ($md.Contains('# AGENTS.md typed by user') -and $md.Contains('[image]')) `
             'user text and images survive mixed-origin messages'
+        Assert-True (($md -notmatch '(?m)^# AGENTS\.md') -and $md.Contains('> **Aipithicus (mid-turn)**')) `
+            'the mid-turn message renders as a mid-turn block, not a new prompt'
+        $questionAt = $md.IndexOf('Which one?')
+        $midTurnAt = $md.IndexOf('(mid-turn)')
+        $replyAt = $md.IndexOf('response to first request')
+        Assert-True ($questionAt -ge 0 -and $questionAt -lt $midTurnAt -and $midTurnAt -lt $replyAt) `
+            'the mid-turn block sits between what was said before and after it'
         Assert-Equal ([regex]::Matches($md, 'Which one\?').Count) 1 'async question included once'
         Assert-Equal ([regex]::Matches($md, 'response to first request').Count) 1 'final reply included once'
         $rows = @(Get-Content -LiteralPath $trigger.ExchangesPath | ForEach-Object { $_ | ConvertFrom-Json })
         Assert-Equal $rows[0].records[0].text 'first request' 'split prompt rejoins exactly'
         Assert-Equal (@($rows[0].records | Where-Object delivery)[0].delivery) 'async' 'async delivery is preserved'
-        Assert-Equal ($rows._status -join ',') 'completed,completed' 'steering shares the terminal status'
+        Assert-Equal ($rows._status -join ',') 'completed' 'the turn has one exchange and one status'
 
         # Injected context is kept as synthetic records, never as prompts:
-        # turn-start context and mid-turn skill text join the first exchange;
-        # page context travels with the steering message that carried it.
+        # turn-start context, mid-turn skill text and the page context carried
+        # by the mid-turn message all stay in the turn's exchange, in order.
         $syntheticOf = { param($row) @($row.records | Where-Object { $_._type -eq 'synthetic' }) }
         Assert-Equal ((& $syntheticOf $rows[0]) | ForEach-Object { "$($_.reason)=$($_.text)" } | Join-String -Separator '|') `
-            'agents_md.instructions=workspace rules|environments.environment_context=environment details|skills=skill body' `
-            'turn-start and mid-turn injected context are synthetic records with their source'
-        Assert-Equal ((& $syntheticOf $rows[1]) | ForEach-Object { "$($_.reason)=$($_.text)" } | Join-String -Separator '|') `
-            'additional_content.page=page context' 'injected blocks stay with their own message'
-        Assert-Equal $rows[1].records[0].text "# AGENTS.md typed by user`n`n[image]" 'steering prompt keeps only user content'
+            ('agents_md.instructions=workspace rules|environments.environment_context=environment details|' +
+                'skills=skill body|additional_content.page=page context') `
+            'injected context is synthetic records with their source'
+        $interjection = @($rows[0].records | Where-Object { $_._type -eq 'interjection' })
+        Assert-Equal $interjection.Count 1 'the mid-turn message is one interjection'
+        Assert-Equal $interjection[0].text "# AGENTS.md typed by user`n`n[image]" 'the interjection keeps only user content'
+        $order = @($rows[0].records | ForEach-Object { $_._type })
+        Assert-Equal $order[[Array]::IndexOf($order, 'interjection') + 1] 'synthetic' `
+            'context carried by the mid-turn message follows it'
+        foreach ($case in @(
+                @{ Format = 'House'; Marker = '> **Aipithicus (mid-turn)**'; After = '**Final response**' }
+                @{ Format = 'Diarized'; Marker = '**Aipithicus** (mid-turn)'; After = 'response to first request' }
+                @{ Format = 'Dialogue'; Marker = 'Aipithicus (mid-turn):'; After = 'response to first request' }))
+        {
+            $formatted = ConvertTo-CodexMarkdown -ExchangesJsonlPath $trigger.ExchangesPath -Format $case.Format
+            $markerAt = $formatted.IndexOf($case.Marker)
+            Assert-True ($markerAt -gt $formatted.IndexOf('Which one?') -and $markerAt -lt $formatted.IndexOf($case.After)) `
+                "$($case.Format) places the mid-turn message between the replies"
+        }
         $fullExport = & $wrapper -Exclude @() -OutputPrefix full 6>$null
         $fullText = [IO.File]::ReadAllText($fullExport.MarkdownPath)
         Assert-True ($fullText.Contains('**[agents_md.instructions]**') -and $fullText.Contains('workspace rules') -and

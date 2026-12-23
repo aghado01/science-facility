@@ -188,9 +188,12 @@ instructions are not user input and are not exported. Older records without
 those fields keep the positional bootstrap check. Adjacent prompt fragments
 rejoin without added whitespace.
 
-Each mid-turn user message opens another exchange. Exchanges in the same
-turn share its completion, interruption or rollback. Tasks initiated solely
-by another thread have no human prompt and do not open an exchange.
+A user message sent while a turn is running stays in that turn's exchange as
+an `interjection` record, with any injected context it carried. It renders
+as a "(mid-turn)" block between what the assistant said before and after it,
+the same way Claude exports render mid-turn messages, and no exclusion option
+removes it. Tasks initiated solely by another thread have no human prompt and
+do not open an exchange.
 
 Codex Desktop can import a conversation from another agent, such as Claude
 Code. Each imported turn has a `turn_id` of `external-import-turn-N` and no

@@ -227,9 +227,22 @@ function ConvertTo-ChatMarkdown
         if ($exchange._model) { [void]$models.Add([string]$exchange._model) }
 
         $promptText = $null
-        $internal = [System.Text.StringBuilder]::new()
-        $commentary = [System.Text.StringBuilder]::new()
-        $finalResponse = [System.Text.StringBuilder]::new()
+        # The assistant's content is split into segments at each interjection
+        # (a human message sent mid-turn), so it renders between what the
+        # assistant said before and after it. Without one there is one segment.
+        $newSegment = {
+            param([string]$Interjection, [string]$Timestamp)
+            @{
+                Interjection  = $Interjection
+                Timestamp     = $Timestamp
+                Internal      = [System.Text.StringBuilder]::new()
+                Commentary    = [System.Text.StringBuilder]::new()
+                FinalResponse = [System.Text.StringBuilder]::new()
+            }
+        }
+        $segments = [System.Collections.Generic.List[hashtable]]::new()
+        $segment = & $newSegment $null $null
+        $segments.Add($segment)
         $agentTurns = [System.Collections.Generic.List[object]]::new()
 
         foreach ($record in @($exchange.records))
@@ -243,23 +256,31 @@ function ConvertTo-ChatMarkdown
                         $promptText = ([string]$record.text).TrimEnd()
                     }
                 }
+                'interjection'
+                {
+                    if (-not [string]::IsNullOrWhiteSpace([string]$record.text))
+                    {
+                        $segment = & $newSegment ([string]$record.text).TrimEnd() ([string]$record._timestamp)
+                        $segments.Add($segment)
+                    }
+                }
                 'synthetic'
                 {
                     if (-not $excludeSet.Contains('synthetic') -and $record.text)
                     {
-                        if ($internal.Length -gt 0) { [void]$internal.Append("`n`n") }
+                        if ($segment.Internal.Length -gt 0) { [void]$segment.Internal.Append("`n`n") }
                         $reason = if ($record.reason) { [string]$record.reason } else { 'synthetic' }
                         $block = "**[$reason]**`n$(([string]$record.text).TrimEnd())"
-                        [void]$internal.Append((script:Quote-ChatMarkdownBlock $block))
+                        [void]$segment.Internal.Append((script:Quote-ChatMarkdownBlock $block))
                     }
                 }
                 'thinking'
                 {
                     if (-not $excludeSet.Contains('thinking') -and $record.text)
                     {
-                        if ($internal.Length -gt 0) { [void]$internal.Append("`n`n") }
+                        if ($segment.Internal.Length -gt 0) { [void]$segment.Internal.Append("`n`n") }
                         $block = "**[thinking]**`n$(([string]$record.text).TrimEnd())"
-                        [void]$internal.Append((script:Quote-ChatMarkdownBlock $block))
+                        [void]$segment.Internal.Append((script:Quote-ChatMarkdownBlock $block))
                     }
                 }
                 'response'
@@ -270,19 +291,19 @@ function ConvertTo-ChatMarkdown
                     {
                         if (-not $excludeSet.Contains('commentary'))
                         {
-                            if ($commentary.Length -gt 0) { [void]$commentary.Append("`n`n") }
+                            if ($segment.Commentary.Length -gt 0) { [void]$segment.Commentary.Append("`n`n") }
                             if ($Format -eq 'House')
                             {
                                 $block = "**[commentary]**`n$text"
-                                [void]$commentary.Append((script:Quote-ChatMarkdownBlock $block))
+                                [void]$segment.Commentary.Append((script:Quote-ChatMarkdownBlock $block))
                             }
-                            else { [void]$commentary.Append($text) }
+                            else { [void]$segment.Commentary.Append($text) }
                         }
                     }
                     else
                     {
-                        if ($finalResponse.Length -gt 0) { [void]$finalResponse.Append("`n`n") }
-                        [void]$finalResponse.Append($text)
+                        if ($segment.FinalResponse.Length -gt 0) { [void]$segment.FinalResponse.Append("`n`n") }
+                        [void]$segment.FinalResponse.Append($text)
                     }
                 }
                 'tool_call'
@@ -294,8 +315,8 @@ function ConvertTo-ChatMarkdown
                             -ExcludeSet $excludeSet `
                             -MaxToolInputLength $MaxToolInputLength `
                             -Format $Format
-                        if ($internal.Length -gt 0) { [void]$internal.Append("`n`n") }
-                        [void]$internal.Append($toolMd)
+                        if ($segment.Internal.Length -gt 0) { [void]$segment.Internal.Append("`n`n") }
+                        [void]$segment.Internal.Append($toolMd)
                     }
                 }
                 'subagent'
@@ -308,26 +329,27 @@ function ConvertTo-ChatMarkdown
             }
         }
 
-        $internalText = $internal.ToString().Trim()
-        $commentaryText = $commentary.ToString().Trim()
-        $finalText = $finalResponse.ToString().Trim()
-        $assistant = [System.Text.StringBuilder]::new()
-        foreach ($piece in @($internalText, $commentaryText, $finalText))
+        # Finalise each segment: internal blocks, commentary, final reply.
+        [bool]$hasRenderable = ($null -ne $promptText) -or ($agentTurns.Count -gt 0)
+        foreach ($seg in $segments)
         {
-            if (-not [string]::IsNullOrWhiteSpace($piece))
+            $seg.InternalText = $seg.Internal.ToString().Trim()
+            $seg.CommentaryText = $seg.Commentary.ToString().Trim()
+            $seg.FinalText = $seg.FinalResponse.ToString().Trim()
+            $assistant = [System.Text.StringBuilder]::new()
+            foreach ($piece in @($seg.InternalText, $seg.CommentaryText, $seg.FinalText))
             {
-                if ($assistant.Length -gt 0) { [void]$assistant.Append("`n`n") }
-                [void]$assistant.Append($piece)
+                if (-not [string]::IsNullOrWhiteSpace($piece))
+                {
+                    if ($assistant.Length -gt 0) { [void]$assistant.Append("`n`n") }
+                    [void]$assistant.Append($piece)
+                }
             }
+            $seg.AssistantText = $assistant.ToString().Trim()
+            if ($seg.Interjection -or $seg.AssistantText.Length -gt 0) { $hasRenderable = $true }
         }
-        $assistantText = $assistant.ToString().Trim()
 
-        if ($null -eq $promptText -and
-            $assistantText.Length -eq 0 -and
-            $agentTurns.Count -eq 0)
-        {
-            continue
-        }
+        if (-not $hasRenderable) { continue }
 
         $exchangeCount++
         if (-not $excludeSet.Contains('exchange-markers') -and $exchange._xid)
@@ -350,21 +372,38 @@ function ConvertTo-ChatMarkdown
                     else { "**$label**" }
                     [void]$doc.Append("---`n`n$speaker`n`n$promptText`n`n")
                 }
-                if ($assistantText)
+                foreach ($seg in $segments)
                 {
-                    [void]$doc.Append("---`n`n**$AssistantLabel**`n`n$assistantText`n`n")
+                    if ($seg.Interjection)
+                    {
+                        $label = if ($userLabel) { $userLabel } else { 'Human' }
+                        $speaker = if (-not $excludeSet.Contains('timestamps') -and $seg.Timestamp)
+                        { "**$label** (mid-turn) · $($seg.Timestamp)" } else { "**$label** (mid-turn)" }
+                        [void]$doc.Append("---`n`n$speaker`n`n$($seg.Interjection)`n`n")
+                    }
+                    if ($seg.AssistantText)
+                    {
+                        [void]$doc.Append("---`n`n**$AssistantLabel**`n`n$($seg.AssistantText)`n`n")
+                    }
                 }
             }
             'Dialogue'
             {
+                $label = if ($userLabel) { $userLabel } else { 'User' }
                 if ($promptText)
                 {
-                    $label = if ($userLabel) { $userLabel } else { 'User' }
                     [void]$doc.Append("---`n`n${label}:`n`n$promptText`n`n")
                 }
-                if ($assistantText)
+                foreach ($seg in $segments)
                 {
-                    [void]$doc.Append("---`n`n${AssistantLabel}:`n`n$assistantText`n`n")
+                    if ($seg.Interjection)
+                    {
+                        [void]$doc.Append("---`n`n$label (mid-turn):`n`n$($seg.Interjection)`n`n")
+                    }
+                    if ($seg.AssistantText)
+                    {
+                        [void]$doc.Append("---`n`n${AssistantLabel}:`n`n$($seg.AssistantText)`n`n")
+                    }
                 }
             }
             'Structural'
@@ -374,7 +413,16 @@ function ConvertTo-ChatMarkdown
                     if (-not $firstExchange) { [void]$doc.Append("---`n`n") }
                     [void]$doc.Append("# $promptText`n`n")
                 }
-                if ($assistantText) { [void]$doc.Append("$assistantText`n`n") }
+                foreach ($seg in $segments)
+                {
+                    if ($seg.Interjection)
+                    {
+                        $label = if ($userLabel) { $userLabel } else { 'Human' }
+                        [void]$doc.Append((script:Quote-ChatMarkdownBlock (
+                                    "**$label (mid-turn)**`n`n$($seg.Interjection)")) + "`n`n")
+                    }
+                    if ($seg.AssistantText) { [void]$doc.Append("$($seg.AssistantText)`n`n") }
+                }
             }
             'House'
             {
@@ -383,11 +431,28 @@ function ConvertTo-ChatMarkdown
                     if (-not $firstExchange) { [void]$doc.Append("---`n`n") }
                     [void]$doc.Append("# $promptText`n`n")
                 }
-                if ($internalText) { [void]$doc.Append("$internalText`n`n") }
-                if ($commentaryText) { [void]$doc.Append("$commentaryText`n`n") }
-                if ($finalText)
+                # Earlier segments render in full; the last one's reply is
+                # labelled as the final response.
+                $lastSegment = $segments.Count - 1
+                for ($si = 0; $si -le $lastSegment; $si++)
                 {
-                    [void]$doc.Append("**Final response**`n`n$finalText`n`n")
+                    $seg = $segments[$si]
+                    if ($seg.Interjection)
+                    {
+                        $label = if ($userLabel) { $userLabel } else { 'Human' }
+                        [void]$doc.Append((script:Quote-ChatMarkdownBlock (
+                                    "**$label (mid-turn)**`n`n$($seg.Interjection)")) + "`n`n")
+                    }
+                    if ($seg.InternalText) { [void]$doc.Append("$($seg.InternalText)`n`n") }
+                    if ($seg.CommentaryText) { [void]$doc.Append("$($seg.CommentaryText)`n`n") }
+                    if ($seg.FinalText)
+                    {
+                        if ($si -eq $lastSegment)
+                        {
+                            [void]$doc.Append("**Final response**`n`n$($seg.FinalText)`n`n")
+                        }
+                        else { [void]$doc.Append("$($seg.FinalText)`n`n") }
+                    }
                 }
             }
         }

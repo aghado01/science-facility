@@ -1200,7 +1200,8 @@ function Get-CodexExchanges
         if ($null -eq $state.Current) { return }
         if ($TurnStatus)
         {
-            # Steering messages can open multiple exchanges in one task.
+            # A turn normally has one exchange (mid-turn messages are
+            # interjections); any others sharing its turn id share its status.
             $state.Current._status = $TurnStatus
             for ($i = $exchanges.Count - 1; $i -ge 0 -and $state.Current._turn_id; $i--)
             {
@@ -1527,15 +1528,31 @@ function Get-CodexExchanges
                         }
                         continue
                     }
-                    foreach ($synthetic in $injected) { [void]$state.PendingSynthetic.Add($synthetic) }
-
-                    & $openExchange ([ordered]@{
-                        _type        = 'prompt'
-                        _source_uuid = if ($payload.id) { [string]$payload.id } else { $ThreadId }
-                        _timestamp   = $timestamp
-                        _turn_id     = $state.CurrentTurnId
-                        text         = $text
-                    })
+                    if ($state.Current)
+                    {
+                        # A message sent while the turn is running stays in
+                        # its exchange as an interjection, with any context it
+                        # carried; it does not start a new turn.
+                        & $addAtomic ([ordered]@{
+                            _type        = 'interjection'
+                            _source_uuid = if ($payload.id) { [string]$payload.id } else { $ThreadId }
+                            _timestamp   = $timestamp
+                            _turn_id     = $state.CurrentTurnId
+                            text         = $text
+                        })
+                        foreach ($synthetic in $injected) { & $addAtomic $synthetic }
+                    }
+                    else
+                    {
+                        foreach ($synthetic in $injected) { [void]$state.PendingSynthetic.Add($synthetic) }
+                        & $openExchange ([ordered]@{
+                            _type        = 'prompt'
+                            _source_uuid = if ($payload.id) { [string]$payload.id } else { $ThreadId }
+                            _timestamp   = $timestamp
+                            _turn_id     = $state.CurrentTurnId
+                            text         = $text
+                        })
+                    }
                 }
                 elseif ($role -eq 'assistant' -and $state.ImportedTurn) { & $addImportedAssistant $payload }
                 elseif ($role -eq 'assistant') { & $addResponse $payload }
